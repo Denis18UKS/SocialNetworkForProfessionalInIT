@@ -1,10 +1,10 @@
 const api="http://localhost:5000";
 type Session={uploadId:string;chunkSize:number;totalChunks:number;fileSize?:number;received?:number[]};
 type Result={mediaUrl:string;fileName:string;fileSize:number;mimeType:string};
-type Options={file:File;signal:AbortSignal;onProgress:(p:number)=>void};
+type Options={file:File;signal:AbortSignal;onProgress:(p:number)=>void;authToken?:string};
 const wait=(ms:number)=>new Promise(resolve=>setTimeout(resolve,ms));
-export async function uploadArchiveVideo({file,signal,onProgress}:Options):Promise<Result>{
- const auth={Authorization:"Bearer "+(localStorage.getItem("token")||"")};
+export async function uploadArchiveVideo({file,signal,onProgress,authToken}:Options):Promise<Result>{
+ const auth={Authorization:"Bearer "+(authToken??localStorage.getItem("token")??"")};
  const json={...auth,"Content-Type":"application/json"};
  const signature=new Uint8Array(await crypto.subtle.digest("SHA-256",await new Blob([file.name,String(file.size),String(file.lastModified),file.slice(0,65536),file.slice(Math.max(0,file.size-65536))]).arrayBuffer()));
  const key="sb:va:upload:"+Array.from(signature,n=>n.toString(16).padStart(2,"0")).join("");
