@@ -18,7 +18,7 @@ change('src/pages/CinemaParty.tsx',s=>{
  return required(s,sourceButton,sourceButton+'<Button variant="outline" type="button" className="w-full" onClick={()=>setTab("archive")}>Выбрать из видеоархива</Button>');
 });
 change('src/components/ChatHistorySearch.tsx',s=>{
- if(s.includes('GITUS_CUSTOM_SENDER_V2'))return s;
+ if(s.includes('GITUS_CHAT_FILTERS_V3')||s.includes('GITUS_CUSTOM_SENDER_V2'))return s;
  s='// GITUS_CUSTOM_SENDER_V2\nimport { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";\n'+s;
  const old='<select value={author}';
  if(!s.includes(old))throw Error('V3.2 sender filter not found');
