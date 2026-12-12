@@ -28,7 +28,7 @@ run node deploy/apply-gitus-archive.mjs
 node --check backend/socialbird-final-platform.js
 grep -Fq GITUS_ARCHIVE_V1 backend/socialbird-final-platform.js
 grep -Fq GITUS_ARCHIVE_V1 src/pages/CinemaParty.tsx
-grep -Fq GITUS_CUSTOM_SENDER_V2 src/components/ChatHistorySearch.tsx
+grep -Eq 'GITUS_CUSTOM_SENDER_V2|GITUS_CHAT_FILTERS_V3' src/components/ChatHistorySearch.tsx
 run npm run build
 test -s dist/index.html
 restart=1
