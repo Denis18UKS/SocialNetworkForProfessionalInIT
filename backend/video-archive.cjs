@@ -8,6 +8,7 @@ const modes = ['private','public','link','inherit'];
 const clean = v => String(v ?? '').trim().slice(0,180);
 const validId = v => typeof v === 'string' && /^[a-f0-9-]{36}$/.test(v);
 function registerVideoArchive({app,db,auth,getUserId,jwtSecret}) {
+ const ticketSecret=crypto.createHmac('sha256',jwtSecret).update('socialbird-va-stream-v1').digest('hex');
  let ready;
  const schema = () => ready ||= (async()=>{
   await db.query("CREATE TABLE IF NOT EXISTS va_accounts (owner BIGINT PRIMARY KEY, visibility VARCHAR(10) NOT NULL DEFAULT 'private', share_token CHAR(64) NOT NULL UNIQUE)");
@@ -41,10 +42,10 @@ function registerVideoArchive({app,db,auth,getUserId,jwtSecret}) {
  app.post('/cinema/archive/folders',...own(async(req,res,u)=>{const p=await folder(u,req.body.parent_id);const f=id();await db.query('INSERT INTO va_folders(id,owner,parent_id,name,share_token) VALUES(?,?,?,?,?)',[f,u,p?.id||null,name(req.body.name),token()]);res.status(201).json({id:f});}));
  app.post('/cinema/archive/videos',...own(async(req,res,u)=>{
   const f=await folder(u,req.body.folder_id);
-  const media=String(req.body.mediaUrl||'').replace(/^\\/cinema\\/media\\//,'');
+  const media=String(req.body.mediaUrl||'').startsWith('/cinema/media/')?String(req.body.mediaUrl).slice(14):'';
   if(!cloud.isName(media)||!await cloud.ownsUrl('/cinema/media/'+media,u))fail(403,'Видео не принадлежит вам');
   const obj=await store.client.send(new store.HeadObjectCommand({Bucket:store.bucket,Key:'socialbird/cinema/v1/'+media}));
-  if(!/^video\\//i.test(obj.ContentType||''))fail(400,'Допускаются только видео');
+  if(!String(obj.ContentType||'').toLowerCase().startsWith('video/'))fail(400,'Допускаются только видео');
   const v=id();await db.query('INSERT INTO va_videos(id,owner,folder_id,name,media_name,bytes,mime,recorded_at,share_token) VALUES(?,?,?,?,?,?,?,?,?)',[v,u,f?.id||null,name(req.body.name),media,Number(obj.ContentLength),obj.ContentType,date(req.body.recorded_at),token()]);res.status(201).json({id:v});
  }));
  app.patch('/cinema/archive/:kind/:id',...own(async(req,res,u)=>{
@@ -75,11 +76,11 @@ function registerVideoArchive({app,db,auth,getUserId,jwtSecret}) {
   await db.query('DELETE FROM va_videos WHERE owner=? AND id=?',[u,v.id]);res.json({ok:true});
  }));
  app.post('/cinema/archive/video/:id/ticket',...own(async(req,res,u)=>{
-  const v=await video(u,req.params.id);res.json({ticket:jwt.sign({scope:'va-stream',vid:v.id,owner:String(u)},jwtSecret,{expiresIn:'2h'})});
+  const v=await video(u,req.params.id);res.json({ticket:jwt.sign({scope:'va-stream',vid:v.id,owner:String(u)},ticketSecret,{expiresIn:'2h'})});
  }));
  app.get('/cinema/archive/watch/:id',wrap(async(req,res)=>{
   const v=(await rows('SELECT * FROM va_videos WHERE id=?',[req.params.id]))[0];if(!v)fail(404,'Видео не найдено');
-  let owner=false;try{const p=jwt.verify(String(req.query.ticket||''),jwtSecret);owner=p.scope==='va-stream'&&p.vid===v.id&&p.owner===String(v.owner);}catch{}
+  let owner=false;try{const p=jwt.verify(String(req.query.ticket||''),ticketSecret);owner=p.scope==='va-stream'&&p.vid===v.id&&p.owner===String(v.owner);}catch{}
   if(!owner&&!await canRead(v,req.query.key))fail(404,'Видео недоступно');
   if(req.query.download==='1')res.set('Content-Disposition',"attachment; filename*=UTF-8''"+encodeURIComponent(v.name));
   return cloud.serve(req,res,v.media_name);
