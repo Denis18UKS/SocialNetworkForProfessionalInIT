@@ -1,12 +1,13 @@
 import { useEffect, useState } from "react";
 import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
-import { Archive, Film, LockKeyhole, LogIn, UserPlus, Play, Download } from "lucide-react";
+import { Archive, Film, LockKeyhole, LogIn, UserPlus, Play, Download, Folder, ChevronRight, ArrowUp } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useAuth } from "@/pages/AuthContext";
-import { archiveShareKey, archiveSharePath, rememberArchiveShare } from "@/lib/archive-share";
+import { archiveShareKey, archiveSharePath, rememberArchiveShare, archiveShareTime, formatArchiveTime } from "@/lib/archive-share";
 const api="http://localhost:5000";
-type Video={id:string;name:string;bytes:number;duration_seconds?:number;uploaded_at:string};
-type Shared={name:string;videos:Video[]};
+type Video={id:string;name:string;bytes:number;duration_seconds?:number;uploaded_at:string;folder_id:string|null};
+type SharedFolder={id:string;name:string;parent_id:string|null};
+type Shared={name:string;videos:Video[];folders?:SharedFolder[];root_folder_id?:string|null};
 type Result={identity:string;data?:Shared;error?:string};
 
 export default function SharedVideoArchive(){
@@ -14,13 +15,15 @@ export default function SharedVideoArchive(){
  const location=useLocation(),navigate=useNavigate();
  const {isAuthenticated}=useAuth();
  const key=archiveShareKey(location.hash,location.search);
+ const startTime=kind==="video"?archiveShareTime(location.search,location.hash):undefined;
  const identity=kind+"/"+id+"/"+key;
+ const [folderView,setFolderView]=useState<{identity:string;id:string|null}|null>(null);
  const [guest,setGuest]=useState("");
  const [result,setResult]=useState<Result|null>(null);
  const authenticated=isAuthenticated&&!!localStorage.getItem("token");
  const entered=authenticated||guest===identity;
  let path:string|null=null;
- try{path=archiveSharePath(kind,id,key);}catch{}
+ try{path=archiveSharePath(kind,id,key,startTime);}catch{}
  useEffect(()=>{
   if(!path||!entered)return;
   const controller=new AbortController();
@@ -33,6 +36,15 @@ export default function SharedVideoArchive(){
  },[identity,entered,path,kind,id,key]);
  const auth=(target:"/login"|"/register")=>{if(path)rememberArchiveShare(path);navigate(target);};
  const shared=result?.identity===identity?result:null;
+ const folders=shared?.data?.folders||[];
+ const rootFolder=shared?.data?.root_folder_id??(kind==="folder"?id:null);
+ const current=folderView?.identity===identity?folderView.id:rootFolder;
+ const goFolder=(id:string|null)=>setFolderView({identity,id});
+ const activeFolder=folders.find(f=>f.id===current);
+ const visibleFolders=folders.filter(f=>(f.parent_id??null)===current);
+ const visibleVideos=(shared?.data?.videos||[]).filter(v=>kind==="video"||(!shared?.data?.folders||(v.folder_id??null)===current));
+ const breadcrumbs:SharedFolder[]=[];let cursor=activeFolder;const visited=new Set<string>();while(cursor&&!visited.has(cursor.id)){visited.add(cursor.id);breadcrumbs.unshift(cursor);cursor=folders.find(f=>f.id===cursor?.parent_id);}
+ const seek=(video:HTMLVideoElement)=>{if(startTime===undefined||video.dataset.shareSeekApplied||video.readyState<1)return;try{video.currentTime=Number.isFinite(video.duration)?Math.min(startTime,video.duration):startTime;video.dataset.shareSeekApplied="1";}catch{}};
  const heading=kind==="video"?"Видеозапись":kind==="folder"?"Папка видеоархива":"Видеоархив";
  return <main className="mx-auto max-w-5xl space-y-5 px-2 py-4 sm:px-4">
   <header className="flex items-center justify-between gap-2"><Link to="/" className="flex items-center gap-2 font-semibold"><Archive className="h-5 w-5 text-primary"/>SocialBird <span className="text-muted-foreground text-sm">C-Party</span></Link>{entered&&!authenticated&&<span className="rounded-full bg-muted px-3 py-1 text-xs text-muted-foreground">Гость</span>}</header>
@@ -43,13 +55,15 @@ export default function SharedVideoArchive(){
    <p className="text-xs text-muted-foreground">Гостевой доступ не требует аккаунта. Видны только материалы, которыми с вами поделились.</p>
   </section>:shared?.error?<div role="alert" className="rounded-2xl border p-8 text-center"><LockKeyhole className="mx-auto mb-3 text-muted-foreground"/>{shared.error}</div>:!shared?.data?<p role="status" className="py-12 text-center text-muted-foreground">Открываем видеоархив…</p>:<>
    <div className="flex flex-wrap items-center justify-between gap-3"><h1 className="text-2xl font-bold break-all">{shared.data.name}</h1>{!authenticated&&<Button variant="outline" onClick={()=>auth("/register")}>Создать аккаунт</Button>}</div>
-   <div className={kind==="video"?"mx-auto max-w-4xl":"grid gap-4 sm:grid-cols-2"}>{shared.data.videos.map(v=>{
+   {kind!=="video"&&<><nav aria-label="Папки видеоархива" className="flex flex-wrap items-center gap-1"><Button variant="ghost" size="sm" onClick={()=>goFolder(rootFolder)}>{shared.data.name}</Button>{breadcrumbs.map(f=><div key={f.id} className="flex items-center gap-1"><ChevronRight size={14}/><Button variant="ghost" size="sm" onClick={()=>goFolder(f.id)}>{f.name}</Button></div>)}{activeFolder&&<Button variant="outline" size="sm" onClick={()=>goFolder(activeFolder.parent_id)}><ArrowUp size={14} className="mr-1"/>Назад</Button>}</nav><div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">{visibleFolders.map(f=><button type="button" key={f.id} onClick={()=>goFolder(f.id)} className="flex min-w-0 items-center gap-3 rounded-xl border bg-card p-4 text-left hover:border-primary"><Folder className="h-6 w-6 shrink-0 text-amber-400"/><span className="flex-1 break-all font-medium">{f.name}</span><ChevronRight size={16}/></button>)}</div></>}
+   {startTime!==undefined&&<p className="text-sm text-muted-foreground">Начало просмотра с {formatArchiveTime(startTime)}</p>}
+   <div className={kind==="video"?"mx-auto max-w-4xl":"grid gap-4 sm:grid-cols-2"}>{visibleVideos.map(v=>{
     const params=new URLSearchParams();if(key)params.set("key",key);
     const watch=api+"/cinema/archive/watch/"+encodeURIComponent(v.id)+(params.size?"?"+params:"");
     params.set("download","1");const download=api+"/cinema/archive/watch/"+encodeURIComponent(v.id)+"?"+params;
-    return <article key={v.id} className="overflow-hidden rounded-2xl border bg-card"><video className="aspect-video w-full bg-black" controls playsInline preload="none" src={watch}/><div className="space-y-2 p-4"><h2 className="break-all font-medium">{v.name}</h2><p className="text-xs text-muted-foreground">{(Number(v.bytes)/1048576).toFixed(1)} МБ{v.duration_seconds!=null?" · "+Math.floor(v.duration_seconds/60)+":"+String(v.duration_seconds%60).padStart(2,"0"):""}</p><a href={download} rel="noreferrer" className="inline-flex items-center gap-2 text-sm text-primary hover:underline"><Download size={15}/>Скачать оригинал</a></div></article>;
+    return <article key={v.id} className="overflow-hidden rounded-2xl border bg-card"><video key={v.id+":"+String(startTime??"")} className="aspect-video w-full bg-black" controls playsInline preload={startTime===undefined?"none":"metadata"} src={watch} onLoadedMetadata={e=>seek(e.currentTarget)} onCanPlay={e=>seek(e.currentTarget)}/><div className="space-y-2 p-4"><h2 className="break-all font-medium">{v.name}</h2><p className="text-xs text-muted-foreground">{(Number(v.bytes)/1048576).toFixed(1)} МБ{v.duration_seconds!=null?" · "+Math.floor(v.duration_seconds/60)+":"+String(v.duration_seconds%60).padStart(2,"0"):""}</p><a href={download} rel="noreferrer" className="inline-flex items-center gap-2 text-sm text-primary hover:underline"><Download size={15}/>Скачать оригинал</a></div></article>;
    })}</div>
-   {!shared.data.videos.length&&<p className="rounded-xl border border-dashed p-8 text-center text-muted-foreground">Нет доступных видеозаписей.</p>}
+   {!visibleVideos.length&&!visibleFolders.length&&<p className="rounded-xl border border-dashed p-8 text-center text-muted-foreground">Нет доступных видеозаписей.</p>}
   </>}
  </main>;
 }
