@@ -1,5 +1,7 @@
 const crypto = require('node:crypto');
 const jwt = require('jsonwebtoken');
+const fs = require('node:fs/promises');
+const path = require('node:path');
 const cloud = require('./cinema-cloud.cjs');
 const store = require('./video-store.cjs');
 const id = () => crypto.randomUUID();
@@ -13,7 +15,7 @@ function registerVideoArchive({app,db,auth,getUserId,jwtSecret}) {
  const schema = () => ready ||= (async()=>{
   await db.query("CREATE TABLE IF NOT EXISTS va_accounts (owner BIGINT PRIMARY KEY, visibility VARCHAR(10) NOT NULL DEFAULT 'private', share_token CHAR(64) NOT NULL UNIQUE)");
   await db.query("CREATE TABLE IF NOT EXISTS va_folders (id CHAR(36) PRIMARY KEY, owner BIGINT NOT NULL, parent_id CHAR(36) NULL, name VARCHAR(180) NOT NULL, visibility VARCHAR(10) NOT NULL DEFAULT 'inherit', share_token CHAR(64) NOT NULL UNIQUE, INDEX(owner,parent_id))");
-  await db.query("CREATE TABLE IF NOT EXISTS va_videos (id CHAR(36) PRIMARY KEY, owner BIGINT NOT NULL, folder_id CHAR(36) NULL, name VARCHAR(180) NOT NULL, media_name VARCHAR(100) NOT NULL UNIQUE, bytes BIGINT NOT NULL, mime VARCHAR(255) NOT NULL, recorded_at DATETIME NULL, uploaded_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, visibility VARCHAR(10) NOT NULL DEFAULT 'inherit', share_token CHAR(64) NOT NULL UNIQUE, INDEX(owner,folder_id))");
+  await db.query("CREATE TABLE IF NOT EXISTS va_videos (id CHAR(36) PRIMARY KEY, owner BIGINT NOT NULL, folder_id CHAR(36) NULL, name VARCHAR(180) NOT NULL, media_name VARCHAR(100) NOT NULL UNIQUE, bytes BIGINT NOT NULL, mime VARCHAR(255) NOT NULL, recorded_at DATETIME NULL, duration_seconds INT NULL, thumbnail MEDIUMTEXT NULL, uploaded_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, visibility VARCHAR(10) NOT NULL DEFAULT 'inherit', share_token CHAR(64) NOT NULL UNIQUE, INDEX(owner,folder_id))");
  })().catch(e=>{ready=null;throw e;});
  const wrap = fn => async(req,res)=>{try {await schema();res.set('Cache-Control','private, no-store');await fn(req,res);} catch(e){console.error('Video archive:',e.message);if(!res.headersSent)res.status(e.status||500).json({message:e.status?e.message:'Ошибка видеоархива'});else res.destroy();}};
  const fail=(status,message)=>{throw Object.assign(new Error(message),{status});};
@@ -36,17 +38,33 @@ function registerVideoArchive({app,db,auth,getUserId,jwtSecret}) {
   return account(v.owner);
  };
  const canRead=async(v,k)=>{const c=await context(v);return c?.visibility==='public'||(c?.visibility==='link'&&typeof k==='string'&&k.length===64&&k===c.share_token);};
- const publicVideo=v=>({id:v.id,name:v.name,bytes:v.bytes,mime:v.mime,uploaded_at:v.uploaded_at,recorded_at:v.recorded_at,folder_id:v.folder_id});
+ const publicVideo=v=>({id:v.id,name:v.name,bytes:v.bytes,mime:v.mime,uploaded_at:v.uploaded_at,recorded_at:v.recorded_at,duration_seconds:v.duration_seconds,folder_id:v.folder_id});
  app.get('/cinema/archive',...own(async(req,res,u)=>res.json({account:await account(u),folders:await rows('SELECT * FROM va_folders WHERE owner=? ORDER BY name',[u]),videos:await rows('SELECT * FROM va_videos WHERE owner=? ORDER BY uploaded_at DESC',[u])})));
  app.patch('/cinema/archive/settings',...own(async(req,res,u)=>{const v=visibility(req.body.visibility,true);await db.query('UPDATE va_accounts SET visibility=?,share_token=IF(?, ?, share_token) WHERE owner=?',[v,Boolean(req.body.rotate),token(),u]);res.json(await account(u));}));
  app.post('/cinema/archive/folders',...own(async(req,res,u)=>{const p=await folder(u,req.body.parent_id);const f=id();await db.query('INSERT INTO va_folders(id,owner,parent_id,name,share_token) VALUES(?,?,?,?,?)',[f,u,p?.id||null,name(req.body.name),token()]);res.status(201).json({id:f});}));
+ const uploadSession=async(u,i)=>{if(!validId(i))fail(400,'Некорректная сессия');const x=(await rows('SELECT * FROM cinema_upload_sessions WHERE user_id=? AND upload_id=? AND expires_at>NOW()',[u,i]))[0];if(!x)fail(404,'Сессия истекла');return x;};
+ app.get('/cinema/archive/upload-status/:id',...own(async(req,res,u)=>{
+  const x=await uploadSession(u,req.params.id);
+  const base=path.join('/var/lib/socialbird/cinema-chunks',x.upload_id);
+  const received=[];const count=Number(x.total_chunks),chunkSize=Number(x.chunk_size),fileSize=Number(x.file_size);
+  for(let i=0;i<count;i++){try{const stat=await fs.stat(path.join(base,i+'.part'));if(stat.size===Math.min(chunkSize,fileSize-i*chunkSize))received.push(i);}catch{}}
+  res.json({uploadId:x.upload_id,chunkSize,totalChunks:count,fileSize,fileName:x.original_name,received});
+ }));
+ app.delete('/cinema/archive/upload-status/:id',...own(async(req,res,u)=>{
+  const x=await uploadSession(u,req.params.id);
+  await db.query('DELETE FROM cinema_upload_sessions WHERE upload_id=? AND user_id=?',[x.upload_id,u]);
+  await fs.rm(path.join('/var/lib/socialbird/cinema-chunks',x.upload_id),{recursive:true,force:true});
+  res.json({ok:true});
+ }));
  app.post('/cinema/archive/videos',...own(async(req,res,u)=>{
   const f=await folder(u,req.body.folder_id);
   const media=String(req.body.mediaUrl||'').startsWith('/cinema/media/')?String(req.body.mediaUrl).slice(14):'';
   if(!cloud.isName(media)||!await cloud.ownsUrl('/cinema/media/'+media,u))fail(403,'Видео не принадлежит вам');
   const obj=await store.client.send(new store.HeadObjectCommand({Bucket:store.bucket,Key:'socialbird/cinema/v1/'+media}));
   if(!String(obj.ContentType||'').toLowerCase().startsWith('video/'))fail(400,'Допускаются только видео');
-  const v=id();await db.query('INSERT INTO va_videos(id,owner,folder_id,name,media_name,bytes,mime,recorded_at,share_token) VALUES(?,?,?,?,?,?,?,?,?)',[v,u,f?.id||null,name(req.body.name),media,Number(obj.ContentLength),obj.ContentType,date(req.body.recorded_at),token()]);res.status(201).json({id:v});
+  const thumbnail=typeof req.body.thumbnail==='string'&&req.body.thumbnail.length<=100000&&/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(req.body.thumbnail)?req.body.thumbnail:null;
+  const duration=Number(req.body.duration_seconds);
+  const v=id();await db.query('INSERT INTO va_videos(id,owner,folder_id,name,media_name,bytes,mime,recorded_at,duration_seconds,thumbnail,share_token) VALUES(?,?,?,?,?,?,?,?,?,?,?)',[v,u,f?.id||null,name(req.body.name),media,Number(obj.ContentLength),obj.ContentType,date(req.body.recorded_at),Number.isFinite(duration)&&duration>0&&duration<2147483647?Math.round(duration):null,thumbnail,token()]);res.status(201).json({id:v});
  }));
  app.patch('/cinema/archive/:kind/:id',...own(async(req,res,u)=>{
   const t=table(req.params.kind);const x=t==='va_folders'?await folder(u,req.params.id):await video(u,req.params.id);
