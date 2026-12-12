@@ -39,8 +39,8 @@ pm describe socialbird-api >/dev/null || { echo "Cannot connect to existing soci
 echo "[preflight] PM2 client ready: $PM2_CLI"
 backup="/var/backups/socialbird/gitus-$(date +%Y%m%d-%H%M%S)"
 install -d -m 0700 "$backup"
-new=(backend/video-archive.cjs src/components/VideoArchive.tsx src/lib/archive-upload.ts deploy/apply-gitus-archive.mjs)
-touched=("${new[@]}" backend/socialbird-final-platform.js src/pages/CinemaParty.tsx src/components/ChatHistorySearch.tsx)
+new=(backend/video-archive.cjs src/components/VideoArchive.tsx src/lib/archive-upload.ts src/lib/archive-queue.ts src/components/GlobalArchiveUploads.tsx deploy/apply-gitus-archive.mjs deploy/apply-gitus-background-uploads.mjs)
+touched=("${new[@]}" backend/socialbird-final-platform.js src/pages/CinemaParty.tsx src/components/ChatHistorySearch.tsx src/App.tsx)
 for f in "${touched[@]}"; do if [[ -e "$f" ]]; then mkdir -p "$backup/$(dirname "$f")"; cp -a "$f" "$backup/$f"; fi; done
 if [[ -d dist ]]; then cp -a dist "$backup/dist"; fi
 restart=0
@@ -52,6 +52,7 @@ for f in "${new[@]}"; do run bash -c 'git show "$1:$2" > "$2.tmp" && mv "$2.tmp"
 node --check backend/video-archive.cjs
 node --check deploy/apply-gitus-archive.mjs
 run node deploy/apply-gitus-archive.mjs
+run node deploy/apply-gitus-background-uploads.mjs
 node --check backend/socialbird-final-platform.js
 grep -Fq GITUS_ARCHIVE_V1 backend/socialbird-final-platform.js
 grep -Fq GITUS_ARCHIVE_V1 src/pages/CinemaParty.tsx
