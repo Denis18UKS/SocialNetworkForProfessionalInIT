@@ -96,7 +96,13 @@ function registerVideoArchive({app,db,auth,getUserId,jwtSecret}) {
   if(kind==='video')all=all.filter(v=>v.id===root.id);
   if(kind==='folder'){const folders=await rows('SELECT id,parent_id FROM va_folders WHERE owner=?',[owner]);const allowed=new Set([root.id]);for(let i=0;i<folders.length;i++)for(const f of folders)if(allowed.has(f.parent_id))allowed.add(f.id);all=all.filter(v=>allowed.has(v.folder_id));}
   const out=[];for(const v of all)if(await canRead(v,key))out.push(publicVideo(v));
-  res.json({name:root.name||'Видеоархив',videos:out});
+  if(req.query.format==='json')return res.json({name:root.name||'Видеоархив',videos:out});
+  const esc=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  const title=esc(root.name||'Видеоархив');
+  const cards=out.map(v=>{const url='/cinema/archive/watch/'+encodeURIComponent(v.id)+'?key='+encodeURIComponent(typeof key==='string'?key:'');return '<article><h2>'+esc(v.name)+'</h2><video controls preload="none" playsinline src="'+esc(url)+'"></video><p><a href="'+esc(url+'&download=1')+'">Скачать оригинал</a></p></article>';}).join('');
+  res.set('Content-Security-Policy',"default-src 'none'; media-src 'self'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'");
+  res.set('Referrer-Policy','no-referrer');
+  res.type('html').send('<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>'+title+' — SocialBird</title><style>body{margin:0;background:#090e1b;color:#e9e9f4;font:16px system-ui}main{max-width:1100px;margin:auto;padding:24px}section{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));gap:16px}article{background:#161c2b;border:1px solid #2e3549;border-radius:16px;padding:16px;overflow:hidden}h2{font-size:16px;overflow-wrap:anywhere}video{width:100%;aspect-ratio:16/9;background:#000;border-radius:10px}a{color:#ae9aff}</style><main><p>SocialBird · C-Party</p><h1>'+title+'</h1><section>'+ (cards||'<p>Нет доступных видеозаписей.</p>')+'</section></main></html>');
  }));
 }
 module.exports={registerVideoArchive};
