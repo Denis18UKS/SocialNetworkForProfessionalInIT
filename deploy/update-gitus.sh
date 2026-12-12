@@ -9,7 +9,34 @@ for f in backend/cinema-cloud.cjs backend/video-store.cjs backend/socialbird-fin
 grep -Fq "cinema-cloud.cjs" backend/socialbird-final-platform.js
 grep -Fq "registerSocialBirdFinalPlatform" backend/server.production.js
 run() { sudo -u "$APP_USER" "$@"; }
-pm() { sudo -u "$APP_USER" env PM2_HOME="$PM2_DIR" pm2 "$@"; }
+pm() { sudo -u "$APP_USER" -H env PM2_HOME="$PM2_DIR" node "$PM2_CLI" "$@"; }
+echo "[preflight] Checking existing SocialBird PM2 daemon before modifying files"
+if [[ ! -S "$PM2_DIR/rpc.sock" || ! -r "$PM2_DIR/pm2.pid" ]]; then echo "Existing PM2 daemon socket/PID not found in $PM2_DIR; no application files changed" >&2; exit 1; fi
+pid=$(cat "$PM2_DIR/pm2.pid")
+[[ "$pid" =~ ^[0-9]+$ ]] && kill -0 "$pid" 2>/dev/null || { echo "Existing PM2 daemon is not running; no application files changed" >&2; exit 1; }
+daemon_user=$(ps -p "$pid" -o user:64= | xargs)
+[[ "$daemon_user" == "$APP_USER" ]] || { echo "Unexpected PM2 daemon owner: $daemon_user" >&2; exit 1; }
+global_dir=$(sudo -u "$APP_USER" -H npm root -g 2>/dev/null || true)
+root_pm2=$(command -v pm2 || true)
+if [[ -n "$root_pm2" ]]; then root_pm2=$(readlink -f "$root_pm2" || true); fi
+client=/var/lib/socialbird/.local/gitus-pm2-client
+PM2_CLI=""
+for candidate in "$client/node_modules/pm2/bin/pm2" "$global_dir/pm2/bin/pm2" /usr/local/lib/node_modules/pm2/bin/pm2 /usr/lib/node_modules/pm2/bin/pm2 /usr/share/nodejs/pm2/bin/pm2 "$root_pm2"; do
+  [[ -n "$candidate" ]] && run test -r "$candidate" || continue
+  PM2_CLI="$candidate"
+  if pm describe socialbird-api >/dev/null 2>&1; then break; fi
+  PM2_CLI=""
+done
+if [[ -z "$PM2_CLI" ]]; then
+  daemon_title=$(ps -p "$pid" -o args=)
+  if [[ "$daemon_title" =~ PM2[[:space:]]+v([0-9]+\.[0-9]+\.[0-9]+) ]]; then version="${BASH_REMATCH[1]}"; else echo "Cannot determine installed PM2 version; no application files changed" >&2; exit 1; fi
+  echo "Installing private PM2 client $version for socialbird (existing daemon and global installation remain unchanged)"
+  install -d -o "$APP_USER" -g "$APP_USER" -m 0750 "$client"
+  sudo -u "$APP_USER" -H npm install --prefix "$client" --no-audit --no-fund --save-exact "pm2@$version"
+  PM2_CLI="$client/node_modules/pm2/bin/pm2"
+fi
+pm describe socialbird-api >/dev/null || { echo "Cannot connect to existing socialbird-api; no application files changed" >&2; exit 1; }
+echo "[preflight] PM2 client ready: $PM2_CLI"
 backup="/var/backups/socialbird/gitus-$(date +%Y%m%d-%H%M%S)"
 install -d -m 0700 "$backup"
 new=(backend/video-archive.cjs src/components/VideoArchive.tsx src/lib/archive-upload.ts deploy/apply-gitus-archive.mjs)
