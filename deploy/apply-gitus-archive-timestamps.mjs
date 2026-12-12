@@ -22,6 +22,13 @@ if(!b.includes('GITUS_GUEST_FOLDERS_V1')){
   }
   if(req.query.format==='json')return res.json({name:root.name||'Видеоархив',folders:sharedFolders,root_folder_id:kind==='folder'?root.id:null,videos:out});
 `+b.slice(end);
+ const legacyAnchor="  const cards=out.map(v=>";
+ b=replace(b,legacyAnchor,`  const legacyRoot=kind===\'folder\'?String(root.id):null;
+  const legacyFolders=sharedFolders.filter(f=>(f.parent_id==null?null:String(f.parent_id))===legacyRoot);
+  const folderCards=legacyFolders.map(f=>{const url=\'/cinema/archive/shared/folder/\'+encodeURIComponent(f.id)+(typeof key===\'string\'&&key?\'?key=\'+encodeURIComponent(key):\'\');return \'<p><a href="\'+esc(url)+\'">📁 \'+esc(f.name)+\'</a></p>\';}).join(\'\');
+  const legacyVideos=kind===\'video\'?out:out.filter(v=>(v.folder_id==null?null:String(v.folder_id))===legacyRoot);
+  const cards=legacyVideos.map(v=>`);
+ b=replace(b,"+title+\'</h1><section>\'+ (cards||\'<p>Нет доступных видеозаписей.</p>\')","+title+\'</h1>\'+folderCards+\'<section>\'+ (cards||\'<p>Нет доступных видеозаписей.</p>\')");
  b="// GITUS_GUEST_FOLDERS_V1\nconst {sharedArchiveTree}=require('./archive-shared-tree.cjs');\n"+b;
 }
 if(!a.includes('GITUS_ARCHIVE_TIMESTAMP_V1')){
