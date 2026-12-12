@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { Archive, Check, ChevronRight, Film, Folder, FolderPlus, Globe, Link, Lock, MoreVertical, Upload, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -14,10 +14,86 @@ type Data={account:{owner:number;visibility:Mode;share_token:string};folders:Fol
 type Job={id:string;name:string;size:number;progress:number;status:string;start:number};
 const modeLabels:Record<Mode,string>={private:"Приватный",public:"Публичный",link:"По ссылке",inherit:"Как у папки / архива"};
 const root="root";
-async function request<T=any>(path:string,method="GET",body?:unknown):Promise<T>{
- const res=await fetch(api+"/cinema/archive"+path,{method,headers:{Authorization:"Bearer "+(localStorage.getItem("token")||""),"Content-Type":"application/json"},...(body===undefined?{}:{body:JSON.stringify(body)})});
+async function request<T=any>(path:string,method="GET",body?:unknown,authToken=localStorage.getItem("token")||""):Promise<T>{
+ const res=await fetch(api+"/cinema/archive"+path,{method,headers:{Authorization:"Bearer "+authToken,"Content-Type":"application/json"},...(body===undefined?{}:{body:JSON.stringify(body)})});
  const data=await res.json().catch(()=>({}));if(!res.ok)throw Error(data.message||"Ошибка "+res.status);return data;
 }
+// GITUS_ARCHIVE_BACKGROUND_QUEUE_V1: this store survives React route unmounts.
+// A separate queue per authentication session prevents cross-account disclosure.
+type QueueSnapshot={jobs:Job[];revision:number};
+type Task={file:File;id:string;folder:string|null;controller:AbortController};
+const archiveQueues=new Map<string,ReturnType<typeof createArchiveQueue>>();
+let pendingArchiveTasks=0;
+function warnBeforeUnload(e:BeforeUnloadEvent){if(pendingArchiveTasks>0){e.preventDefault();e.returnValue="";}}
+function trackPending(delta:number){
+ pendingArchiveTasks+=delta;
+ if(pendingArchiveTasks>0)window.addEventListener("beforeunload",warnBeforeUnload);
+ else window.removeEventListener("beforeunload",warnBeforeUnload);
+}
+function createArchiveQueue(authToken:string){
+ let snapshot:QueueSnapshot={jobs:[],revision:0};
+ const listeners=new Set<()=>void>();
+ const pending:Task[]=[];
+ const controllers=new Map<string,AbortController>();
+ let active=0;
+ function publish(jobs:Job[],completed=false){
+  snapshot={jobs,revision:snapshot.revision+(completed?1:0)};
+  listeners.forEach(fn=>fn());
+ }
+ function update(id:string,patch:Partial<Job>,completed=false){
+  publish(snapshot.jobs.map(j=>j.id===id?{...j,...patch}:j),completed);
+ }
+ async function processTask(task:Task){
+  const {file,id,folder,controller}=task;
+  try{
+   if(controller.signal.aborted)throw Error("Отменено");
+   update(id,{status:"Загрузка",start:Date.now()});
+   const metadata=videoMetadata(file);
+   const result=await uploadArchiveVideo({file,authToken,signal:controller.signal,onProgress:p=>update(id,{progress:Math.min(99,p)})});
+   const info=await metadata;
+   if(controller.signal.aborted)throw Error("Отменено");
+   controllers.delete(id);
+   update(id,{status:"Сохранение",progress:99});
+   await request("/videos","POST",{mediaUrl:result.mediaUrl,name:file.name,folder_id:folder,recorded_at:new Date(file.lastModified).toISOString(),...info},authToken);
+   update(id,{progress:100,status:"Готово"},true);
+  }catch(e){update(id,{status:controller.signal.aborted?"Отменено":e instanceof Error?e.message:String(e)});}
+  finally{controllers.delete(id);active--;trackPending(-1);pump();}
+ }
+ function pump(){
+  while(active<2&&pending.length){
+   const task=pending.shift()!;
+   active++;
+   void processTask(task);
+  }
+ }
+ return {
+  getSnapshot:()=>snapshot,
+  subscribe:(listener:()=>void)=>{listeners.add(listener);return()=>{listeners.delete(listener);};},
+  controllers,
+  enqueue(files:File[],folder:string|null){
+   const tasks=files.map(file=>({file,id:crypto.randomUUID(),folder,controller:new AbortController()}));
+   for(const task of tasks){controllers.set(task.id,task.controller);pending.push(task);}
+   trackPending(tasks.length);
+   publish([...snapshot.jobs,...tasks.map(({file,id})=>({id,name:file.name,size:file.size,progress:0,status:"Ожидает",start:Date.now()}))]);
+   pump();
+  },
+  cancel(id:string){
+   const index=pending.findIndex(task=>task.id===id);
+   if(index!==-1){
+    const [task]=pending.splice(index,1);
+    task.controller.abort();controllers.delete(id);
+    trackPending(-1);update(id,{status:"Отменено"});return;
+   }
+   controllers.get(id)?.abort();
+  }
+ };
+}
+function getArchiveQueue(authToken:string){
+ let queue=archiveQueues.get(authToken);
+ if(!queue){queue=createArchiveQueue(authToken);archiveQueues.set(authToken,queue);}
+ return queue;
+}
+
 const dt=(s:string|null)=>s?new Date(s).toLocaleString("ru-RU"):"—";
 const bytes=(n:number)=>n>=1073741824?(n/1073741824).toFixed(2)+" ГБ":(n/1048576).toFixed(1)+" МБ";
 function Pick({value,onChange,options,label}:{value:string;onChange:(v:string)=>void;options:{value:string;label:string}[];label:string}){
@@ -26,12 +102,15 @@ function Pick({value,onChange,options,label}:{value:string;onChange:(v:string)=>
 export default function VideoArchive({onRoom}:{onRoom:(mediaUrl:string,name:string)=>void}){
  const [data,setData]=useState<Data|null>(null),[error,setError]=useState(""),[current,setCurrent]=useState<string|null>(null);
  const [query,setQuery]=useState(""),[sort,setSort]=useState("new"),[from,setFrom]=useState(""),[to,setTo]=useState(""),[dateType,setDateType]=useState("uploaded_at"),[privacy,setPrivacy]=useState("all");
- const [selected,setSelected]=useState<string[]>([]),[dest,setDest]=useState(root),[jobs,setJobs]=useState<Job[]>([]),[menu,setMenu]=useState(""),[playing,setPlaying]=useState<{video:Video;url:string}|null>(null);
+ const [selected,setSelected]=useState<string[]>([]),[dest,setDest]=useState(root),[menu,setMenu]=useState(""),[playing,setPlaying]=useState<{video:Video;url:string}|null>(null);
  const [newFolder,setNewFolder]=useState(""),[busy,setBusy]=useState(false);
- const fileRef=useRef<HTMLInputElement>(null),controllers=useRef(new Map<string,AbortController>());
+ const fileRef=useRef<HTMLInputElement>(null);
+ const authToken=localStorage.getItem("token")||"";
+ const queue=getArchiveQueue(authToken);
+ const {jobs,revision}=useSyncExternalStore(queue.subscribe,queue.getSnapshot,queue.getSnapshot);
  const load=async()=>setData(await request<Data>(""));
  const run=async(fn:()=>Promise<unknown>)=>{try{setError("");await fn();await load();}catch(e){setError(e instanceof Error?e.message:String(e));}};
- useEffect(()=>{load().catch(e=>setError(e.message));},[]);
+ useEffect(()=>{let mounted=true;request<Data>("","GET",undefined,authToken).then(value=>{if(mounted)setData(value);}).catch(e=>{if(mounted)setError(e.message);});return()=>{mounted=false;};},[authToken,revision]);
  const folders=data?.folders||[],videos=data?.videos||[];
  const folderPath=(id:string|null)=>{const a:FolderItem[]=[];const seen=new Set<string>();while(id&&!seen.has(id)){seen.add(id);const f=folders.find(x=>x.id===id);if(!f)break;a.unshift(f);id=f.parent_id;}return a;};
  const path=folderPath(current);
@@ -45,24 +124,11 @@ export default function VideoArchive({onRoom}:{onRoom:(mediaUrl:string,name:stri
  const showFolders=folders.filter(f=>query.trim()?f.name.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())&&(!current||folderPath(f.parent_id).some(x=>x.id===current)):f.parent_id===current);
  const go=(id:string|null)=>{setCurrent(id);setSelected([]);setMenu("");};
  const move=(ids:string[],folder:string|null)=>run(async()=>{await request("/move","POST",{ids,folder_id:folder});setSelected([]);setMenu("");});
- const setJob=(id:string,p:Partial<Job>)=>setJobs(old=>old.map(j=>j.id===id?{...j,...p}:j));
- const upload=async(files:FileList|File[],folder=current)=>{
+ const upload=(files:FileList|File[],folder=current)=>{
   const items=Array.from(files).filter(f=>f.type.startsWith("video/")||/\.(mp4|webm|mov|mkv|avi|m4v|mpeg|mpg)$/i.test(f.name));
   if(!items.length){setError("Выберите видеофайлы");return;}
-  const batch=items.map(file=>({file,id:crypto.randomUUID()}));
-  setJobs(old=>[...old,...batch.map(({file,id})=>({id,name:file.name,size:file.size,progress:0,status:"Ожидает",start:Date.now()}))]);
-  let cursor=0;
-  for(const item of batch)controllers.current.set(item.id,new AbortController());
-  await Promise.all(Array.from({length:Math.min(2,batch.length)},async()=>{while(cursor<batch.length){
-   const {file,id}=batch[cursor++];const controller=controllers.current.get(id)!;
-   try{if(controller.signal.aborted)throw Error("Отменено");setJob(id,{status:"Загрузка",start:Date.now()});
-    const metadata=videoMetadata(file);
-    const result=await uploadArchiveVideo({file,signal:controller.signal,onProgress:p=>setJob(id,{progress:Math.min(99,p)})});
-    if(controller.signal.aborted)throw Error("Отменено");
-    await request("/videos","POST",{mediaUrl:result.mediaUrl,name:file.name,folder_id:folder,recorded_at:new Date(file.lastModified).toISOString(),...await metadata});
-    setJob(id,{progress:100,status:"Готово"});await load();
-   }catch(e){setJob(id,{status:controller.signal.aborted?"Отменено":e instanceof Error?e.message:String(e)});}finally{controllers.current.delete(id);}
-  }}));
+  if(!authToken){setError("Требуется авторизация");return;}
+  queue.enqueue(items,folder);
  };
  const link=async(kind:string,id:string|number,key:string)=>{const item=kind==="video"?videos.find(v=>v.id===id):kind==="folder"?folders.find(f=>f.id===id):data?.account;const parent=kind==="video"?(item as Video|undefined)?.folder_id:kind==="folder"?(item as FolderItem|undefined)?.parent_id:null;const access=item?.visibility==="inherit"?[...folderPath(parent||null)].reverse().find(x=>x.visibility!=="inherit")||data?.account:item;if(!access||access.visibility==="private"){setError("Сначала разрешите публичный доступ или доступ по ссылке");return;}if(item?.visibility==="inherit"&&access.visibility==="link"){setError("Для отдельной ссылки установите режим «По ссылке» у самого видео или папки, чтобы не раскрывать ключ родительского архива.");return;}const url=api+"/cinema/archive/shared/"+kind+"/"+id+(access.visibility==="link"?"?key="+encodeURIComponent(access.share_token):"");try{await navigator.clipboard.writeText(url);}catch{window.prompt("Ссылка",url);}};
  const watch=async(v:Video,download=false)=>{try{const {ticket}=await request<{ticket:string}>("/video/"+v.id+"/ticket","POST");const url=api+"/cinema/archive/watch/"+v.id+"?ticket="+encodeURIComponent(ticket);if(download){const a=document.createElement("a");a.href=url+"&download=1";a.rel="noreferrer";a.click();}else setPlaying({video:v,url});}catch(e){setError(String(e));}};
@@ -84,7 +150,7 @@ export default function VideoArchive({onRoom}:{onRoom:(mediaUrl:string,name:stri
   <div className="flex flex-wrap items-center gap-1"><Button variant="ghost" onClick={()=>go(null)} onDragOver={e=>e.preventDefault()} onDrop={e=>drop(e,null)}>Главная</Button>{path.map(f=><div key={f.id} className="flex items-center"><ChevronRight size={15}/><Button variant="ghost" onClick={()=>go(f.id)} onDragOver={e=>e.preventDefault()} onDrop={e=>drop(e,f.id)}>{f.name}</Button></div>)}</div>
   <div className="grid gap-2 md:grid-cols-3"><Input value={query} onChange={e=>setQuery(e.target.value)} placeholder="Поиск видео и папок"/><Pick label="Сортировка" value={sort} onChange={setSort} options={[{value:"new",label:"Сначала новые"},{value:"old",label:"Сначала старые"},{value:"az",label:"А–Я"},{value:"za",label:"Я–А"}]}/><Pick label="Конфиденциальность" value={privacy} onChange={setPrivacy} options={[{value:"all",label:"Все видео"},{value:"private",label:"Приватные"},{value:"public",label:"Публичные"},{value:"link",label:"По ссылке"}]}/><Pick label="Тип даты" value={dateType} onChange={setDateType} options={[{value:"uploaded_at",label:"Дата загрузки"},{value:"recorded_at",label:"Дата изменения файла"}]}/><Input aria-label="Дата от" type="date" value={from} max={to||undefined} onChange={e=>setFrom(e.target.value)}/><Input aria-label="Дата до" type="date" value={to} min={from||undefined} onChange={e=>setTo(e.target.value)}/></div>
   <div className="flex gap-2"><Input value={newFolder} onChange={e=>setNewFolder(e.target.value)} placeholder="Название папки"/><Button disabled={!newFolder.trim()||busy} variant="outline" onClick={()=>{setBusy(true);void run(async()=>{await request("/folders","POST",{name:newFolder,parent_id:current});setNewFolder("");}).finally(()=>setBusy(false));}}><FolderPlus className="mr-2 h-4 w-4"/>Создать папку</Button></div>
-  {jobs.length>0&&<div className="rounded-xl border p-3 space-y-2"><div className="flex justify-between"><strong>Загрузки</strong><span>{Math.round(jobs.reduce((s,j)=>s+j.progress*j.size,0)/Math.max(1,jobs.reduce((s,j)=>s+j.size,0)))}%</span></div>{jobs.map(j=><div key={j.id} className="space-y-1"><div className="flex items-center justify-between gap-2 text-sm"><span className="truncate">{j.name}</span><span>{j.status} · {j.progress}%{j.status==="Загрузка"&&j.progress>0&&j.progress<95? " · "+bytes(j.size*j.progress/95/Math.max(1,(Date.now()-j.start)/1000))+"/с · ~"+Math.ceil((Date.now()-j.start)/1000*(95-j.progress)/j.progress)+" с":""}</span>{controllers.current.has(j.id)&&<Button size="sm" variant="ghost" onClick={()=>controllers.current.get(j.id)?.abort()}><X size={16}/></Button>}</div><div className="h-1.5 rounded-full bg-muted"><div className="h-full rounded-full bg-primary transition-all" style={{width:j.progress+"%"}}/></div></div>)}</div>}
+  {jobs.length>0&&<div className="rounded-xl border p-3 space-y-2"><div className="flex justify-between"><strong>Загрузки</strong><span>{Math.round(jobs.reduce((s,j)=>s+j.progress*j.size,0)/Math.max(1,jobs.reduce((s,j)=>s+j.size,0)))}%</span></div>{jobs.map(j=><div key={j.id} className="space-y-1"><div className="flex items-center justify-between gap-2 text-sm"><span className="truncate">{j.name}</span><span>{j.status} · {j.progress}%{j.status==="Загрузка"&&j.progress>0&&j.progress<95? " · "+bytes(j.size*j.progress/95/Math.max(1,(Date.now()-j.start)/1000))+"/с · ~"+Math.ceil((Date.now()-j.start)/1000*(95-j.progress)/j.progress)+" с":""}</span>{queue.controllers.has(j.id)&&<Button size="sm" variant="ghost" onClick={()=>queue.cancel(j.id)}><X size={16}/></Button>}</div><div className="h-1.5 rounded-full bg-muted"><div className="h-full rounded-full bg-primary transition-all" style={{width:j.progress+"%"}}/></div></div>)}</div>}
   <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">{showFolders.map(f=><div key={f.id} onDragOver={e=>e.preventDefault()} onDrop={e=>drop(e,f.id)} className="relative flex items-center gap-2 rounded-xl border p-3 hover:border-primary"><button className="flex flex-1 items-center gap-2 text-left min-w-0" onClick={()=>go(f.id)}><Folder className="text-amber-400 shrink-0"/><span className="truncate">{f.name}</span></button><Button variant="ghost" size="icon" aria-label="Действия папки" onClick={()=>setMenu(menu===f.id?"":f.id)}><MoreVertical size={18}/></Button>{menu===f.id&&itemMenu("folder",f)}</div>)}</div>
   <div className="flex flex-wrap items-center gap-2"><Button variant="outline" onClick={()=>setSelected(shown.every(v=>selected.includes(v.id))?[]:shown.map(v=>v.id))}>Выбрать все</Button><span className="text-sm text-muted-foreground">Выбрано: {selected.length} · Видео: {shown.length}</span>{selected.length>0&&<><div className="min-w-44"><Pick label="Куда переместить" value={dest} onChange={setDest} options={[{value:root,label:"Главная"},...folders.map(f=>({value:f.id,label:folderPath(f.id).map(x=>x.name).join(" / ")}))]}/></div><Button onClick={()=>void move(selected,dest===root?null:dest)}>Переместить</Button><Button variant="ghost" onClick={()=>setSelected([])}>Снять выбор</Button></>}</div>
   <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">{shown.map(v=><article key={v.id} draggable onDragStart={e=>{e.dataTransfer.effectAllowed="move";e.dataTransfer.setData("application/x-socialbird-video",JSON.stringify(selected.includes(v.id)?selected:[v.id]));}} className={"relative rounded-xl border p-2 space-y-2 group "+(selected.includes(v.id)?"border-primary ring-1 ring-primary":"")}>
