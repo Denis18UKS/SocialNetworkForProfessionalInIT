@@ -15,15 +15,6 @@ change('src/pages/CinemaParty.tsx',s=>{
  const button='<Button variant={tab === "create" ? "default" : "outline"} onClick={() => setTab("create")} className="shrink-0">Создать</Button>';
  return required(s,button,button+'\n        <Button variant={tab === "archive" ? "default" : "outline"} onClick={() => setTab("archive")} className="shrink-0">Видеоархив</Button>');
 });
-change('src/lib/cinema-upload.ts',s=>{
- if(s.includes('GITUS_ARCHIVE_V1'))return s;
- s='// GITUS_ARCHIVE_V1\n'+s;
- s=required(s,'  file: File;\n  onProgress?','  file: File;\n  signal?: AbortSignal;\n  onProgress?');
- s=required(s,'({ file, onProgress }: UploadOptions)','({ file, onProgress, signal }: UploadOptions)');
- s=s.replace(/method: "(POST|PUT)",/g,'method: "$1", signal,');
- s=required(s,'        lastError = error instanceof Error','        if (signal?.aborted) throw error;\n        lastError = error instanceof Error');
- return s;
-});
 change('src/components/ChatHistorySearch.tsx',s=>{
  if(s.includes('GITUS_CUSTOM_SENDER_V2'))return s;
  s='// GITUS_CUSTOM_SENDER_V2\nimport { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";\n'+s;
