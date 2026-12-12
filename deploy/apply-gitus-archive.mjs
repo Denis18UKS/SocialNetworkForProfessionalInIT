@@ -13,7 +13,9 @@ change('src/pages/CinemaParty.tsx',s=>{
  const anchor='      {tab === "rooms" &&';
  s=required(s,anchor,'      {tab === "archive" && <VideoArchive onRoom={(url,name)=>{setMediaUrl(url);setRoomName(name);setSourceType("upload");setTab("create");}}/>}\n'+anchor);
  const button='<Button variant={tab === "create" ? "default" : "outline"} onClick={() => setTab("create")} className="shrink-0">Создать</Button>';
- return required(s,button,button+'\n        <Button variant={tab === "archive" ? "default" : "outline"} onClick={() => setTab("archive")} className="shrink-0">Видеоархив</Button>');
+ s=required(s,button,button+'\n        <Button variant={tab === "archive" ? "default" : "outline"} onClick={() => setTab("archive")} className="shrink-0">Видеоархив</Button>');
+ const sourceButton='<div className="space-y-3 rounded-lg border p-4">';
+ return required(s,sourceButton,sourceButton+'<Button variant="outline" type="button" className="w-full" onClick={()=>setTab("archive")}>Выбрать из видеоархива</Button>');
 });
 change('src/components/ChatHistorySearch.tsx',s=>{
  if(s.includes('GITUS_CUSTOM_SENDER_V2'))return s;
