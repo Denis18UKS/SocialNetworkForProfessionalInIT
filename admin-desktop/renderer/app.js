@@ -169,7 +169,7 @@ function renderOverview() {
         <span class="badge good">API: подключён</span>
         <span class="badge">Время API: ${esc(stats.apiTime || '—')}</span>
       </div>
-    </div>`;
+    </div><div id="sb-export-panel"></div>`;
 }
 
 function renderUsers() {
@@ -180,11 +180,11 @@ function renderUsers() {
       <td><strong>${esc(user.username)}</strong><div class="subtle">${user.user_tag ? '@' + esc(user.user_tag) : ''}</div></td>
       <td>${esc(user.email)}</td>
       <td>${esc(user.github_username || '—')}</td>
-      <td><select class="role-select" data-id="${esc(user.id)}"><option value="user" ${String(user.role || 'user') === 'user' ? 'selected' : ''}>user</option><option value="admin" ${user.role === 'admin' ? 'selected' : ''}>admin</option></select></td>
+      <td><select class="role-select" ${user.role === 'admin' ? 'disabled' : ''} data-id="${esc(user.id)}"><option value="user" ${String(user.role || 'user') === 'user' ? 'selected' : ''}>user</option><option value="admin" ${user.role === 'admin' ? 'selected' : ''}>admin</option></select></td>
       <td><span class="badge ${blocked ? 'warn' : 'good'}">${blocked ? 'Заблокирован' : 'Активен'}</span></td>
       <td><div class="actions">
-        <button class="${blocked ? 'secondary' : 'danger'} small block-btn" data-id="${esc(user.id)}" data-blocked="${blocked ? '0' : '1'}">${blocked ? 'Разблокировать' : 'Заблокировать'}</button>
-        <button class="danger small delete-user-btn" data-id="${esc(user.id)}" data-name="${esc(user.username)}">Удалить</button>
+        <button class="${blocked ? 'secondary' : 'danger'} small block-btn" ${user.role === 'admin' ? 'disabled' : ''} data-id="${esc(user.id)}" data-blocked="${blocked ? '0' : '1'}">${blocked ? 'Разблокировать' : 'Заблокировать'}</button>
+        <button class="danger small delete-user-btn" ${user.role === 'admin' ? 'disabled' : ''} data-id="${esc(user.id)}" data-name="${esc(user.username)}">Удалить</button>
       </div></td>
     </tr>`;
   }).join('');

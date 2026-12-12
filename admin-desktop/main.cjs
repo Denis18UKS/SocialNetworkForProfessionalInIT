@@ -183,6 +183,39 @@ ipcMain.handle('admin:confirm-code', async (_event, payload) => {
   return { admin: data.admin, expiresInSeconds: data.expiresInSeconds };
 });
 
+
+/* SOCIALBIRD_ADMIN_EXPORT_V2 */
+ipcMain.handle('admin:export-code', () => request('/admin/exports/request-code',{method:'POST',token:requireDesktopSession(),body:{},timeoutMs:30000}));
+ipcMain.handle('admin:export-start', (_e,p) => request('/admin/exports',{method:'POST',token:requireDesktopSession(),body:{kind:p?.kind,challengeId:p?.challengeId,code:p?.code,password:p?.password},timeoutMs:30000}));
+ipcMain.handle('admin:export-list', () => request('/admin/exports',{token:requireDesktopSession()}));
+ipcMain.handle('admin:export-delete', (_e,id) => {
+  if(!/^[a-f0-9]{64}$/.test(String(id)))throw new Error('Invalid export');
+  return request('/admin/exports/'+id,{method:'DELETE',token:requireDesktopSession()});
+});
+ipcMain.handle('admin:export-download', async (_e,id) => {
+  const token=requireDesktopSession();
+  if(!/^[a-f0-9]{64}$/.test(String(id)))throw new Error('Invalid export');
+  const job=await request('/admin/exports/'+id,{token});
+  if(job.status!=='ready')throw new Error('Архив не готов.');
+  const saved=await dialog.showSaveDialog({title:'Сохранить резервную копию',defaultPath:'SocialBIRD-'+job.kind+'-'+new Date().toISOString().slice(0,10)+'.zip',filters:[{name:'AES ZIP',extensions:['zip']}]});
+  if(saved.canceled||!saved.filePath)return {cancelled:true};
+  const ticket=await request('/admin/exports/'+id+'/ticket',{method:'POST',token:requireDesktopSession(),body:{}});
+  if(!/^\/admin\/exports\/download\/[a-f0-9]{64}$/.test(String(ticket.path)))throw new Error('Недействительная ссылка.');
+  const tmp=saved.filePath+'.part-'+crypto.randomUUID();
+  const controller=new AbortController();
+  const timer=setTimeout(()=>controller.abort(),6*3600000);
+  try{
+    const r=await fetch(API_BASE+ticket.path,{redirect:'error',signal:controller.signal});
+    if(!r.ok||!r.body)throw new Error('Не удалось скачать архив: HTTP '+r.status);
+    const {Readable}=require('node:stream');
+    const {pipeline}=require('node:stream/promises');
+    await pipeline(Readable.fromWeb(r.body),fs.createWriteStream(tmp,{flags:'wx',mode:0o600}));
+    if((await fs.promises.stat(tmp)).size!==Number(job.size))throw new Error('Размер скачанного архива не совпадает.');
+    await fs.promises.rename(tmp,saved.filePath);
+    return {ok:true};
+  }finally{clearTimeout(timer);await fs.promises.rm(tmp,{force:true}).catch(()=>{});}
+});
+
 ipcMain.handle('admin:stats', () => request('/admin/desktop/stats', { token: requireDesktopSession() }));
 ipcMain.handle('admin:users', async (_event, query) => {
   const users = await request(`/admin/v2/users?search=${encodeURIComponent(String(query || ''))}`, { token: requireDesktopSession() });

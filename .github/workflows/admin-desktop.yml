@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
   push:
     branches:
-      - deploy/socialbird-vps-production
+      - update/admin-exports-20261212
     paths:
       - "admin-desktop/**"
       - "backend/cinema-transcode-worker.js"
@@ -17,7 +17,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: socialbird-admin-desktop
+  group: socialbird-admin-desktop-export-test
   cancel-in-progress: true
 
 jobs:
@@ -51,6 +51,7 @@ jobs:
           node --check main.cjs
           node --check preload.cjs
           node --check renderer/app.js
+          node --check renderer/export.js
           node --check renderer/launcher.js
           node --check renderer/cinema.js
 
@@ -76,19 +77,3 @@ jobs:
           path: admin-desktop/dist/SocialBIRD-Admin-Setup.exe
           if-no-files-found: error
 
-      - name: Publish stable admin-desktop-latest release
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-        working-directory: .
-        run: |
-          NOTES="SocialBIRD Admin Desktop 1.2: C-Party Library Manager поддерживает MP4/WebM без лишнего пережатия, автоматически готовит AVI/MKV/MOV/WMV/FLV/MPEG/TS/3GP/OGV как MP4 H.264/AAC и умеет конвертировать уже загруженные несовместимые фильмы/серии без повторной загрузки."
-          if gh release view admin-desktop-latest >/dev/null 2>&1; then
-            gh release upload admin-desktop-latest admin-desktop/dist/SocialBIRD-Admin-Setup.exe --clobber
-            gh release edit admin-desktop-latest --notes "$NOTES"
-          else
-            gh release create admin-desktop-latest admin-desktop/dist/SocialBIRD-Admin-Setup.exe \
-              --title "SocialBIRD Admin Desktop" \
-              --notes "$NOTES" \
-              --prerelease
-          fi
