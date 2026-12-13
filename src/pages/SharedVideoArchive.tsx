@@ -1,7 +1,9 @@
+// GITUS_ARCHIVE_CLICK_PLAYER_V1
 import { useEffect, useState } from "react";
 import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 import { Archive, Film, LockKeyhole, LogIn, UserPlus, Play, Download, Folder, ChevronRight, ArrowUp } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { useAuth } from "@/pages/AuthContext";
 import { archiveShareKey, archiveSharePath, rememberArchiveShare, archiveShareTime, formatArchiveTime } from "@/lib/archive-share";
 const api="http://localhost:5000";
@@ -19,6 +21,8 @@ export default function SharedVideoArchive(){
  const identity=kind+"/"+id+"/"+key;
  const [folderView,setFolderView]=useState<{identity:string;id:string|null}|null>(null);
  const [guest,setGuest]=useState("");
+ const [playing,setPlaying]=useState<{identity:string;video:Video;url:string}|null>(null);
+ const playbackIdentity=identity+"/"+String(startTime??"");
  const [result,setResult]=useState<Result|null>(null);
  const authenticated=isAuthenticated&&!!localStorage.getItem("token");
  const entered=authenticated||guest===identity;
@@ -39,7 +43,7 @@ export default function SharedVideoArchive(){
  const folders=shared?.data?.folders||[];
  const rootFolder=shared?.data?.root_folder_id??(kind==="folder"?id:null);
  const current=folderView?.identity===identity?folderView.id:rootFolder;
- const goFolder=(id:string|null)=>setFolderView({identity,id});
+ const goFolder=(id:string|null)=>{setPlaying(null);setFolderView({identity,id});};
  const activeFolder=folders.find(f=>f.id===current);
  const visibleFolders=folders.filter(f=>(f.parent_id??null)===current);
  const visibleVideos=(shared?.data?.videos||[]).filter(v=>kind==="video"||(!shared?.data?.folders||(v.folder_id??null)===current));
@@ -61,9 +65,10 @@ export default function SharedVideoArchive(){
     const params=new URLSearchParams();if(key)params.set("key",key);
     const watch=api+"/cinema/archive/watch/"+encodeURIComponent(v.id)+(params.size?"?"+params:"");
     params.set("download","1");const download=api+"/cinema/archive/watch/"+encodeURIComponent(v.id)+"?"+params;
-    return <article key={v.id} className="overflow-hidden rounded-2xl border bg-card"><video key={v.id+":"+String(startTime??"")} className="aspect-video w-full bg-black" controls playsInline preload={startTime===undefined?"none":"metadata"} src={watch} onLoadedMetadata={e=>seek(e.currentTarget)} onCanPlay={e=>seek(e.currentTarget)}/><div className="space-y-2 p-4"><h2 className="break-all font-medium">{v.name}</h2><p className="text-xs text-muted-foreground">{(Number(v.bytes)/1048576).toFixed(1)} МБ{v.duration_seconds!=null?" · "+Math.floor(v.duration_seconds/60)+":"+String(v.duration_seconds%60).padStart(2,"0"):""}</p><a href={download} rel="noreferrer" className="inline-flex items-center gap-2 text-sm text-primary hover:underline"><Download size={15}/>Скачать оригинал</a></div></article>;
+    return <article key={v.id} className="overflow-hidden rounded-2xl border bg-card"><button type="button" aria-label={"Открыть видео: "+v.name} onClick={()=>setPlaying({identity:playbackIdentity,video:v,url:watch})} className="group relative flex aspect-video w-full cursor-pointer items-center justify-center overflow-hidden bg-black focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary"><video aria-hidden="true" tabIndex={-1} muted playsInline preload="none" src={watch} className="pointer-events-none absolute inset-0 h-full w-full object-contain"/><span className="pointer-events-none absolute inset-0 bg-black/20 transition-colors group-hover:bg-black/40"/><span className="pointer-events-none relative flex h-14 w-14 items-center justify-center rounded-full bg-primary/90 text-primary-foreground shadow-lg transition-transform group-hover:scale-110 group-focus-visible:scale-110"><Play className="ml-1 h-7 w-7 fill-current"/></span><span className="sr-only">Открыть большой плеер</span></button><div className="space-y-2 p-4"><h2 className="break-all font-medium">{v.name}</h2><p className="text-xs text-muted-foreground">{(Number(v.bytes)/1048576).toFixed(1)} МБ{v.duration_seconds!=null?" · "+Math.floor(v.duration_seconds/60)+":"+String(v.duration_seconds%60).padStart(2,"0"):""}</p><a href={download} rel="noreferrer" className="inline-flex items-center gap-2 text-sm text-primary hover:underline"><Download size={15}/>Скачать оригинал</a></div></article>;
    })}</div>
    {!visibleVideos.length&&!visibleFolders.length&&<p className="rounded-xl border border-dashed p-8 text-center text-muted-foreground">Нет доступных видеозаписей.</p>}
   </>}
+  {entered&&shared?.data&&playing?.identity===playbackIdentity&&<Dialog open onOpenChange={open=>{if(!open)setPlaying(null);}}><DialogContent aria-describedby={undefined} className="w-[calc(100vw-24px)] max-w-6xl max-h-[95dvh] overflow-y-auto rounded-xl p-3 sm:p-4"><DialogTitle className="break-all pr-8 text-base">{playing.video.name}</DialogTitle><video key={playing.video.id+":"+String(startTime??"")} className="w-full max-h-[80dvh] rounded-lg bg-black object-contain" controls autoPlay playsInline preload="metadata" src={playing.url} onLoadedMetadata={e=>seek(e.currentTarget)} onCanPlay={e=>seek(e.currentTarget)}/></DialogContent></Dialog>}
  </main>;
 }
