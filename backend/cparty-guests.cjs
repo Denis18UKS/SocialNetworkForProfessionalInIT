@@ -1,8 +1,6 @@
 'use strict';
 const crypto=require('node:crypto');
 const jwt=require('jsonwebtoken');
-const fs=require('node:fs');
-const {createRequire}=require('node:module');
 const digest=v=>crypto.createHash('sha256').update(String(v)).digest('hex');
 const validKey=v=>typeof v==='string'&&/^[a-f0-9]{64}$/.test(v);
 const validRoom=v=>Number.isSafeInteger(Number(v))&&Number(v)>0;
@@ -26,7 +24,7 @@ function ensureGuestSchema(db){
 async function settings(db,id){return (await db.query(settingsSql,[id]))[0][0]||defaults;}
 async function setGuestSettings(db,id,body){
  await ensureGuestSchema(db);
- const allow=body.allowGuests===true,chat=allow&&body.guestChat===true,voice=allow&&body.guestVoice===true;
+ const allow=body.allowGuests===true,chat=allow&&body.guestChat===true,voice=false;
  await db.query('INSERT INTO cinema_guest_settings(room_id,allow_guests,guest_chat,guest_voice) VALUES(?,?,?,?) ON DUPLICATE KEY UPDATE allow_guests=VALUES(allow_guests),guest_chat=VALUES(guest_chat),guest_voice=VALUES(guest_voice)',[id,+allow,+chat,+voice]);
  return {allow_guests:+allow,guest_chat:+chat,guest_voice:+voice};
 }
@@ -66,11 +64,6 @@ function registerGuestRooms({app,db,auth,getUserId,ensureSchema,loadRoomForViewe
  const guest=async req=>{const r=await room(req.params.id);const g=await getGuest(db,r,guestHash(req));if(!g)fail(403,'Гостевой доступ закрыт или истёк.');return {r,g,s:await settings(db,r.id)};};
  const joinRate=new Map(),messageRate=new Map();
  function rate(map,key,limit,ms){const now=Date.now();if(map.size>5000)for(const [k,v] of map)if(v.until<=now)map.delete(k);if(map.size>10000)fail(429,'Попробуйте позже.');const old=map.get(key);const n=old&&old.until>now?old:{count:0,until:now+ms};if(n.count>=limit)fail(429,'Слишком много запросов.');n.count++;map.set(key,n);}
- let lk;
- function voiceService(){if(!lk){const cfg=JSON.parse(fs.readFileSync('/etc/socialbird-livekit/credentials.json','utf8'));const sdk=createRequire('/opt/socialbird-livekit/sdk/package.json')('livekit-server-sdk');lk={cfg,sdk,service:new sdk.RoomServiceClient(cfg.internalUrl,cfg.key,cfg.secret)};}return lk;}
- const voiceRoom=r=>'cparty-voice-'+r.id;
- async function disconnectGuest(r,id){try{await voiceService().service.removeParticipant(voiceRoom(r),'guest-'+id);}catch(e){if(!/not found|does not exist/i.test(e.message))console.warn('C-Party voice removal:',e.message);}}
- async function issueVoice(r,identity,name){const {cfg,sdk}=voiceService();const at=new sdk.AccessToken(cfg.key,cfg.secret,{identity,name,ttl:60});at.addGrant({roomJoin:true,room:voiceRoom(r),canPublish:true,canSubscribe:true,canPublishData:false,canPublishSources:[sdk.TrackSource.MICROPHONE]});return {serverUrl:cfg.publicUrl,token:await at.toJwt()};}
  app.get('/cinema/rooms/:id/guest-info',wrap(async(req,res)=>{
   const r=await room(req.params.id);if(!same(req.query.invite,r.invite_token))fail(404,'Нужна действительная ссылка-приглашение.');
   const s=await settings(db,r.id);res.json({roomName:r.room_name,allowGuests:!!Number(s.allow_guests)});
@@ -91,7 +84,7 @@ function registerGuestRooms({app,db,auth,getUserId,ensureSchema,loadRoomForViewe
   const {r,g,s}=await guest(req);
   if(Date.now()-new Date(g.last_seen).getTime()>15000)await db.query('UPDATE cinema_guest_sessions SET last_seen=NOW() WHERE id=?',[g.id]);
   const elapsed=r.playback_state==='playing'?Math.max(0,(Date.now()-new Date(r.playback_updated_at).getTime())/1000):0;
-  res.json({id:r.id,room_name:r.room_name,owner_username:r.owner_username,episode_id:r.episode_id,media_version:digest([r.source_type,r.title_id,r.episode_id,r.media_url,r.current_playlist_item_id].join('|')),stream_ticket:guestStreamTicket(r,g),playback_state:r.playback_state,effective_position:Number(r.playback_position||0)+elapsed,chat_enabled:!!Number(r.chat_enabled)&&!!Number(s.guest_chat),voice_enabled:!!Number(s.guest_voice)});
+  res.json({id:r.id,room_name:r.room_name,owner_username:r.owner_username,episode_id:r.episode_id,media_version:digest([r.source_type,r.title_id,r.episode_id,r.media_url,r.current_playlist_item_id].join('|')),stream_ticket:guestStreamTicket(r,g),playback_state:r.playback_state,effective_position:Number(r.playback_position||0)+elapsed,chat_enabled:!!Number(r.chat_enabled)&&!!Number(s.guest_chat)});
  }));
  app.get('/cinema/rooms/:id/guest-messages',wrap(async(req,res)=>{
   const {r,s}=await guest(req);if(!Number(r.chat_enabled)||!Number(s.guest_chat))fail(403,'Чат для гостей отключён.');
@@ -110,11 +103,10 @@ function registerGuestRooms({app,db,auth,getUserId,ensureSchema,loadRoomForViewe
  app.patch('/cinema/rooms/:id/guest-settings',auth,wrap(async(req,res)=>{
   const r=await owner(req);const s=await setGuestSettings(db,r.id,req.body||{});
   if(!s.allow_guests){await db.query('UPDATE cinema_guest_sessions SET revoked=1 WHERE room_id=?',[r.id]);stopStreams(r.id);}
-  if(!s.allow_guests||!s.guest_voice){const [rows]=await db.query('SELECT id FROM cinema_guest_sessions WHERE room_id=? AND expires_at>NOW()',[r.id]);await Promise.allSettled(rows.map(g=>disconnectGuest(r,g.id)));}
   res.json(s);
  }));
  app.delete('/cinema/rooms/:id/guests/:guestId',auth,wrap(async(req,res)=>{
-  const r=await owner(req);const [result]=await db.query('UPDATE cinema_guest_sessions SET revoked=1 WHERE room_id=? AND id=?',[r.id,req.params.guestId]);if(!result.affectedRows)fail(404,'Гость не найден.');stopStreams(r.id,req.params.guestId);await disconnectGuest(r,req.params.guestId);res.json({ok:true});
+  const r=await owner(req);const [result]=await db.query('UPDATE cinema_guest_sessions SET revoked=1 WHERE room_id=? AND id=?',[r.id,req.params.guestId]);if(!result.affectedRows)fail(404,'Гость не найден.');stopStreams(r.id,req.params.guestId);res.json({ok:true});
  }));
  app.post('/cinema/rooms/:id/guests/:guestId/block',auth,wrap(async(req,res)=>{
   const r=await owner(req);const [rows]=await db.query('SELECT device_hash FROM cinema_guest_sessions WHERE room_id=? AND id=?',[r.id,req.params.guestId]);if(!rows.length)fail(404,'Гость не найден.');
@@ -122,22 +114,13 @@ function registerGuestRooms({app,db,auth,getUserId,ensureSchema,loadRoomForViewe
   if(req.body?.blocked===false){await db.query('UPDATE cinema_guest_sessions SET blocked=0 WHERE room_id=? AND device_hash=?',[r.id,device]);return res.json({ok:true});}
   const [sessions]=await db.query('SELECT id FROM cinema_guest_sessions WHERE room_id=? AND device_hash=? AND revoked=0',[r.id,device]);
   await db.query('UPDATE cinema_guest_sessions SET revoked=1,blocked=1 WHERE room_id=? AND device_hash=?',[r.id,device]);
-  for(const g of sessions){stopStreams(r.id,g.id);await disconnectGuest(r,g.id);}
+  for(const g of sessions){stopStreams(r.id,g.id);}
   res.json({ok:true});
  }));
  app.post('/cinema/rooms/:id/guest-leave',wrap(async(req,res)=>{
-  const {r,g}=await guest(req);await db.query('UPDATE cinema_guest_sessions SET revoked=1 WHERE id=?',[g.id]);stopStreams(r.id,g.id);await disconnectGuest(r,g.id);res.json({ok:true});
+  const {r,g}=await guest(req);await db.query('UPDATE cinema_guest_sessions SET revoked=1 WHERE id=?',[g.id]);stopStreams(r.id,g.id);res.json({ok:true});
  }));
- app.post('/cinema/rooms/:id/guest-voice',wrap(async(req,res)=>{
-  const {r,g,s}=await guest(req);if(!Number(s.guest_voice))fail(403,'Голосовая связь для гостей отключена.');rate(messageRate,'voice:'+g.id,3,30000);res.json(await issueVoice(r,'guest-'+g.id,g.display_name+' (гость)'));
- }));
- app.post('/cinema/rooms/:id/member-voice',auth,wrap(async(req,res)=>{
-  const u=getUserId(req);if(!u||req.user?.scope==='admin-desktop')fail(403,'Требуется обычный аккаунт.');
-  const result=await loadRoomForViewer(Number(req.params.id),u,req.body?.invite);if(result.error)fail(result.error,'Нет доступа к комнате.');
-  const [users]=await db.query('SELECT username,isBlocked FROM users WHERE id=? LIMIT 1',[u]);if(!users.length||users[0].isBlocked==='заблокирован')fail(403,'Аккаунт недоступен.');
-  rate(messageRate,'membervoice:'+u,3,30000);res.json(await issueVoice(result.room,'member-'+u,users[0].username));
- }));
- async function closeRoom(r){await db.query('UPDATE cinema_guest_sessions SET revoked=1 WHERE room_id=?',[r.id]);stopStreams(r.id);try{await voiceService().service.deleteRoom(voiceRoom(r));}catch(e){if(!/not found|does not exist/i.test(e.message))console.warn('C-Party voice close:',e.message);}}
+ async function closeRoom(r){await db.query('UPDATE cinema_guest_sessions SET revoked=1 WHERE room_id=?',[r.id]);stopStreams(r.id);}
  return {closeRoom};
 }
 module.exports={ensureGuestSchema,setGuestSettings,settings,registerGuestRooms,memberTicket,authorizeStream};
