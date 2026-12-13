@@ -55,5 +55,9 @@ if(!login.includes('GITUS_CPARTY_GUEST_RETURN_V1')){
  if(login.includes('const archiveShareReturn = takeArchiveShareReturn();'))login=required(login,'const archiveShareReturn = takeArchiveShareReturn();','const archiveShareReturn = takeCPartyReturn() || takeArchiveShareReturn();');
  else login=required(login,'if (data.user.role === "admin") {','const cpartyReturn=takeCPartyReturn();\n        if(cpartyReturn){navigate(cpartyReturn,{replace:true});} else if (data.user.role === "admin") {');
 }
+// Remove voice UI from installations that already have the original guest markers.
+room=room.replace(/^import CPartyRoomVoice from "@\/components\/CPartyRoomVoice";\r?\n/m,"").replace(/^\s*<CPartyRoomVoice roomId=\{roomId\} authorization=\{headers\.Authorization\} invite=\{invite\}\/>\r?\n/m,"\n");
+create=create.replace(",guestVoice:false","");
+if(room.includes("CPartyRoomVoice")||create.includes("guestVoice"))throw Error("Unexpected C-Party voice integration; aborting rather than overwriting local edits");
 [ b,stream,create,room,login ].forEach((s,i)=>fs.writeFileSync(files[i],s));
 console.log('Guest access, protected stream, shared chat and room owner controls wired');
