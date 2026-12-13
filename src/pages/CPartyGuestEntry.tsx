@@ -2,10 +2,9 @@ import { useEffect, useRef, useState } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import CPartyRoomVoice from "@/components/CPartyRoomVoice";
 import { rememberCPartyReturn } from "@/lib/cparty-guest-return";
 const api="http://localhost:5000";
-type State={room_name:string;owner_username:string;episode_id:number|null;media_version?:string;stream_ticket:string;effective_position:number;playback_state:"playing"|"paused";chat_enabled:boolean;voice_enabled:boolean};
+type State={room_name:string;owner_username:string;episode_id:number|null;media_version?:string;stream_ticket:string;effective_position:number;playback_state:"playing"|"paused";chat_enabled:boolean};
 type Message={id:number;username:string;message:string;created_at:string};
 function GuestViewer({roomId,token,name,onExit}:{roomId:string;token:string;name:string;onExit:()=>void}){
  const base=api+"/cinema/rooms/"+roomId;
@@ -32,7 +31,7 @@ function GuestViewer({roomId,token,name,onExit}:{roomId:string;token:string;name
   <header className="flex flex-wrap items-center justify-between gap-2"><div><h1 className="text-xl font-bold">{room.room_name}</h1><p className="text-xs text-muted-foreground">{name} (гость) · Ведущий: {room.owner_username}</p></div><Button variant="outline" onClick={onExit}>Выйти из комнаты</Button></header>
   <div className={"grid gap-3 "+(room.chat_enabled?"xl:grid-cols-[minmax(0,1fr)_360px]":"")}><div className="min-w-0 overflow-hidden rounded-xl border bg-black text-white"><video key={stream} ref={video} src={stream} playsInline preload="metadata" onLoadedMetadata={()=>latest.current&&apply(latest.current)} className="mx-auto max-h-[75dvh] min-h-[220px] w-full object-contain"/><div className="flex flex-wrap items-center gap-3 p-3 text-sm"><span>Плеером управляет ведущий</span>{autoplay&&<Button size="sm" onClick={()=>{if(latest.current?.playback_state==="playing")void video.current?.play().then(()=>setAutoplay(false)).catch(()=>{});}}>Начать просмотр</Button>}<label className="flex items-center gap-2">Громкость<input aria-label="Громкость" type="range" min="0" max="1" step=".05" defaultValue="1" onChange={e=>{if(video.current)video.current.volume=Number(e.target.value);}}/></label><Button size="sm" variant="secondary" onClick={()=>void video.current?.requestFullscreen?.()}>На весь экран</Button></div></div>
   {room.chat_enabled&&<div className="flex min-h-[300px] max-h-[76dvh] flex-col rounded-xl border bg-card"><h2 className="border-b p-3 font-semibold">Чат комнаты</h2><div className="flex-1 overflow-y-auto p-3 space-y-2">{messages.map(m=><div key={m.id} className="rounded-lg bg-muted p-2 text-sm"><div className="text-xs text-primary">{m.username}</div><div className="break-all">{m.message}</div></div>)}</div><form className="flex gap-2 border-t p-2" onSubmit={e=>{e.preventDefault();void send();}}><Input value={text} onChange={e=>setText(e.target.value)} maxLength={2000} placeholder="Сообщение…"/><Button type="submit" disabled={!text.trim()||sending}>Отправить</Button></form>{chatError&&<p role="alert" className="p-2 text-xs text-destructive">{chatError}</p>}</div>}</div>
-  <CPartyRoomVoice roomId={roomId} authorization={authorization} guest enabled={room.voice_enabled}/>
+
  </section>;
 }
 export default function CPartyGuestEntry(){
