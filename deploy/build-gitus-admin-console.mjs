@@ -1,0 +1,16 @@
+import fs from 'node:fs';
+import path from 'node:path';
+const root=process.argv[2]||'.';
+const src=path.join(root,'admin-desktop','renderer');
+const out=path.join(root,'public','admin-console');
+fs.mkdirSync(out,{recursive:true});
+for(const f of ['app.js','export.js','launcher.js','styles.css','cinema.js','cinema.css','index.html','cinema.html'])fs.copyFileSync(path.join(src,f),path.join(out,f));
+fs.copyFileSync(path.join(root,'admin-desktop','web','browser-bridge.js'),path.join(out,'browser-bridge.js'));
+const replace=(f,a,b)=>{const file=path.join(out,f);const s=fs.readFileSync(file,'utf8');if(!s.includes(a))throw Error('Missing web renderer anchor: '+f+' '+a);fs.writeFileSync(file,s.replace(a,b));};
+replace('index.html',"connect-src 'none'; object-src 'none'; frame-src 'none';","connect-src https://api.socialbird.ru; object-src 'none'; frame-src 'self';");
+replace('index.html','  <script src="app.js"></script>','  <script src="browser-bridge.js"></script>\n  <script src="app.js"></script>');
+replace('cinema.html','  <script src="cinema.js"></script>','  <script src="cinema-bridge.js"></script>\n  <script src="cinema.js"></script>');
+fs.writeFileSync(path.join(out,'cinema-bridge.js'),"if(window.parent===window||!window.parent.socialBirdAdmin){document.body.textContent='Откройте библиотеку из админки.';throw Error('Нет административной сессии');}Object.defineProperty(window,'socialBirdAdmin',{value:window.parent.socialBirdAdmin,writable:false});\n");
+replace('app.js','Отдельная защищённая desktop-панель администратора. Пароль и токены не сохраняются в renderer/localStorage.','Защищённая веб-панель администратора. Для доступа подтвердите вход по электронной почте. Административный токен хранится только до завершения сессии.');
+fs.appendFileSync(path.join(out,'styles.css'),'\n.web-cinema-overlay{position:fixed;inset:0;z-index:1100;display:flex;flex-direction:column;background:#080d19}.web-cinema-close{margin:8px;align-self:flex-start}.web-cinema-overlay iframe{width:100%;flex:1;min-height:0;border:0}@media(max-width:720px){.shell{flex-direction:column}.sidebar{width:100%;padding:12px;gap:8px}.nav{grid-template-columns:repeat(2,minmax(0,1fr))}.main{padding:12px}.toolbar{flex-wrap:wrap}.audit-item{grid-template-columns:1fr}.cinema-launch{bottom:8px;right:8px}}\n');
+console.log('Complete web admin renderer generated from desktop sources');
