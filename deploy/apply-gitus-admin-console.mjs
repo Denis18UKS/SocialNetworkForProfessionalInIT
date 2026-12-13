@@ -14,3 +14,10 @@ if(!sidebar.includes('/admin/console')){
  sidebar=sidebar.replace(anchor,anchor+'\n    { title: "Полная админка", url: "/admin/console", icon: Settings },');
 }
 fs.writeFileSync(appPath,app);fs.writeFileSync(sidebarPath,sidebar);
+
+// Theme-aware table hover in legacy admin routes; preserve all existing behavior.
+for(const f of ['src/pages/admin/AdminUsers.tsx','src/pages/admin/Moderation.tsx']){
+ const old=fs.readFileSync(f,'utf8');
+ const next=old.replaceAll('className="hover:bg-gray-50"','className="hover:bg-muted/50 transition-colors"');
+ fs.writeFileSync(f,next);
+}
