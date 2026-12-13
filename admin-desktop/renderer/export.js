@@ -16,7 +16,7 @@
         if(!/^[a-f0-9]{64}$/.test(String(j.id)))continue;
         const row=el('div','','panel');row.append(el('strong',(j.kind==='db'?'База данных':'Полная копия')+' · '+(labels[j.stage]||j.stage)));
         if(j.status==='running'){row.append(el('p',Number(j.total)>0?Math.floor(Number(j.done)/Number(j.total)*100)+'% видео':'Подготовка архива…','muted'));const p=el('progress');if(j.total>0){p.max=Number(j.total);p.value=Number(j.done);}row.append(p);}
-        if(j.status==='ready'){row.append(el('p',(Number(j.size)/1048576).toFixed(2)+' МиБ'));const b=el('button','Скачать ZIP','secondary');b.onclick=()=>run(async()=>{const r=await api.downloadExport(j.id);if(r.ok)message('Архив сохранён.');});row.append(b);}
+        if(j.status==='ready'){row.append(el('p',(Number(j.size)/1048576).toFixed(2)+' МиБ'));const b=el('button','Скачать ZIP','secondary');b.onclick=()=>run(async()=>{const r=await api.downloadExport(j.id);if(r.ok)message(r.started?'Скачивание архива начато.':'Архив сохранён.');});row.append(b);}
         if(j.error)row.append(el('p',j.error,'muted'));
         if(j.status!=='running'){const b=el('button','Удалить','ghost');b.onclick=()=>run(async()=>{await api.deleteExport(j.id);message('Архив удалён.');});row.append(b);}
         list.append(row);
