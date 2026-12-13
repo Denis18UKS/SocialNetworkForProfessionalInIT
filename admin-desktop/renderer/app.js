@@ -180,11 +180,11 @@ function renderUsers() {
       <td><strong>${esc(user.username)}</strong><div class="subtle">${user.user_tag ? '@' + esc(user.user_tag) : ''}</div></td>
       <td>${esc(user.email)}</td>
       <td>${esc(user.github_username || '—')}</td>
-      <td><select class="role-select" ${user.role === 'admin' ? 'disabled' : ''} data-id="${esc(user.id)}"><option value="user" ${String(user.role || 'user') === 'user' ? 'selected' : ''}>user</option><option value="admin" ${user.role === 'admin' ? 'selected' : ''}>admin</option></select></td>
+      <td><select class="role-select" ${Number(user.id) === Number(state.admin?.id) ? 'disabled' : ''} data-id="${esc(user.id)}"><option value="user" ${String(user.role || 'user') === 'user' ? 'selected' : ''}>user</option><option value="admin" ${user.role === 'admin' ? 'selected' : ''}>admin</option></select></td>
       <td><span class="badge ${blocked ? 'warn' : 'good'}">${blocked ? 'Заблокирован' : 'Активен'}</span></td>
       <td><div class="actions">
-        <button class="${blocked ? 'secondary' : 'danger'} small block-btn" ${user.role === 'admin' ? 'disabled' : ''} data-id="${esc(user.id)}" data-blocked="${blocked ? '0' : '1'}">${blocked ? 'Разблокировать' : 'Заблокировать'}</button>
-        <button class="danger small delete-user-btn" ${user.role === 'admin' ? 'disabled' : ''} data-id="${esc(user.id)}" data-name="${esc(user.username)}">Удалить</button>
+        <button class="${blocked ? 'secondary' : 'danger'} small block-btn" ${Number(user.id) === Number(state.admin?.id) ? 'disabled' : ''} data-id="${esc(user.id)}" data-blocked="${blocked ? '0' : '1'}">${blocked ? 'Разблокировать' : 'Заблокировать'}</button>
+        <button class="danger small delete-user-btn" ${Number(user.id) === Number(state.admin?.id) ? 'disabled' : ''} data-id="${esc(user.id)}" data-name="${esc(user.username)}">Удалить</button>
       </div></td>
     </tr>`;
   }).join('');
@@ -245,7 +245,7 @@ function renderDashboard() {
         <div class="sidebar-footer"><button id="open-site" class="ghost">Открыть SocialBIRD</button><button id="logout" class="ghost">Выйти</button></div>
       </aside>
       <main class="main">
-        <div class="topbar"><div><div class="title">${title}</div><div class="subtle">Desktop-сессия защищена email 2FA и повторной проверкой роли на сервере.</div></div><button id="refresh" class="secondary" ${state.busy ? 'disabled' : ''}>${spinner()}Обновить</button></div>
+        <div class="topbar"><div><div class="title">${title}</div><div class="subtle">Сессия защищена email 2FA и повторной проверкой роли на сервере.</div></div><button id="refresh" class="secondary" ${state.busy ? 'disabled' : ''}>${spinner()}Обновить</button></div>
         ${messageBlock()}
         ${content}
       </main>
