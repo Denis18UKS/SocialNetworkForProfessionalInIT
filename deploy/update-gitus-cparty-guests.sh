@@ -38,7 +38,7 @@ pm describe socialbird-api >/dev/null || { echo "Cannot connect to existing soci
 echo "[preflight] PM2 client ready: $PM2_CLI"
 run git fetch origin +GITUS:refs/remotes/origin/GITUS
 ref=$(run git rev-parse refs/remotes/origin/GITUS)
-new=(backend/cparty-guests.cjs src/components/CPartyGuestSettings.tsx src/components/CPartyRoomVoice.tsx src/pages/CPartyGuestEntry.tsx src/lib/cparty-guest-return.ts deploy/apply-gitus-cparty-guests.mjs)
+new=(backend/cparty-guests.cjs src/components/CPartyGuestSettings.tsx src/pages/CPartyGuestEntry.tsx src/lib/cparty-guest-return.ts deploy/apply-gitus-cparty-guests.mjs)
 touched=("${new[@]}" backend/socialbird-final-platform.js backend/cinema-stream.js src/pages/CinemaParty.tsx src/pages/CinemaPartyRoom.tsx src/pages/Login.tsx)
 backup=$(mktemp -d /var/backups/socialbird-cparty-guests.XXXXXXXX)
 for f in "${touched[@]}"; do if [[ -e "$f" ]]; then mkdir -p "$backup/$(dirname "$f")"; cp -a "$f" "$backup/$f"; fi; done
@@ -60,6 +60,7 @@ echo "[3/5] Building frontend"
 run npm run build
 test -s dist/index.html
 grep -rlF 'Разрешить гостевой доступ' dist/assets --include='*.js' >/dev/null
+if grep -rlF 'Голосовой чат C-Party' dist/assets --include='*.js' >/dev/null; then echo 'Legacy C-Party voice UI remains in bundle' >&2; false; fi
 echo "[4/5] Restarting SocialBird API"
 restart=1
 pm restart socialbird-api
@@ -75,5 +76,6 @@ code=$(curl -sS -o /dev/null -w "%{http_code}" http://127.0.0.1:5000/cinema/room
 [[ "$code" == 401 || "$code" == 403 ]]
 trap - ERR
 echo "GITUS_CPARTY_GUESTS_OK: $ref"
+echo "GITUS_CPARTY_NO_VOICE_OK: $ref"
 echo "Backup: $backup"
 echo "Existing media and room data preserved. Guest tables created if missing. Refresh active clients."
