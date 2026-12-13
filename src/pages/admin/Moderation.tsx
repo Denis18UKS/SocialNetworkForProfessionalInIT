@@ -218,7 +218,7 @@ const ModerationPage = () => {
                         </TableHeader>
                         <TableBody>
                             {paginatedItems.map(item => (
-                                <TableRow key={item.id} className="hover:bg-gray-50">
+                                <TableRow key={item.id} className="hover:bg-muted/50 transition-colors">
                                     <TableCell className="font-medium">{item.id}</TableCell>
                                     <TableCell>
                                         {item.image_url && item.image_url !== "null" ? (
