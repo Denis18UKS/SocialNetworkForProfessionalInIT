@@ -55,6 +55,7 @@ jobs:
           node --check renderer/app.js
           node --check renderer/export.js
           node --check renderer/launcher.js
+          node --check renderer/select.js
           node --check renderer/cinema.js
 
       - name: Install dependencies
