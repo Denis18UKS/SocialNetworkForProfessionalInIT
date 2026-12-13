@@ -24,14 +24,14 @@ if(!create.includes('GITUS_CPARTY_GUEST_CREATE_V1')){
  create='// GITUS_CPARTY_GUEST_CREATE_V1\nimport { CPartyGuestOptions } from "@/components/CPartyGuestSettings";\n'+create;
  const state=/  const \[chatEnabled, setChatEnabled\] = useState\(true\);/;
  if(!state.test(create))throw Error('Room creation chat state missing');
- create=create.replace(state,m=>m+'\n  const [guestSettings,setGuestSettings]=useState({allowGuests:false,guestChat:false,guestVoice:false});');
+ create=create.replace(state,m=>m+'\n  const [guestSettings,setGuestSettings]=useState({allowGuests:false,guestChat:false});');
  create=required(create,'JSON.stringify({ roomName: roomName.trim(), visibility, chatEnabled,','JSON.stringify({ ...guestSettings, roomName: roomName.trim(), visibility, chatEnabled,');
  const line=create.split('\n').find(l=>l.includes('Включить чат комнаты')&&l.includes('setChatEnabled'));
  if(!line)throw Error('Room creation chat control missing');
  create=required(create,line,line+'\n              <CPartyGuestOptions value={guestSettings} onChange={setGuestSettings}/>');
 }
 if(!room.includes('GITUS_CPARTY_GUEST_ROOM_V1')){
- room='// GITUS_CPARTY_GUEST_ROOM_V1\nimport CPartyGuestEntry from "@/pages/CPartyGuestEntry";\nimport CPartyGuestSettings from "@/components/CPartyGuestSettings";\nimport CPartyRoomVoice from "@/components/CPartyRoomVoice";\nimport { useAuth as useCPartyAuth } from "@/pages/AuthContext";\n'+room;
+ room='// GITUS_CPARTY_GUEST_ROOM_V1\nimport CPartyGuestEntry from "@/pages/CPartyGuestEntry";\nimport CPartyGuestSettings from "@/components/CPartyGuestSettings";\nimport { useAuth as useCPartyAuth } from "@/pages/AuthContext";\n'+room;
  room=required(room,'  invite_token?: string;','  invite_token?: string;\n  viewer_ticket?: string;');
  const line=room.split('\n').find(l=>l.includes('const streamUrl = useMemo(')&&l.includes('/cinema/stream/'));
  if(!line)throw Error('Cannot locate existing player URL');
@@ -47,7 +47,7 @@ if(!room.includes('GITUS_CPARTY_GUEST_ROOM_V1')){
   throw Error('Unhandled C-Party stream expression: '+l.slice(0,150));
  }).join('\n');
  const bodyAnchor='<div className="mx-auto w-full max-w-[1500px] space-y-3">';
- room=required(room,bodyAnchor,bodyAnchor+'\n      {room.is_owner && <CPartyGuestSettings roomId={roomId} authorization={headers.Authorization}/>}\n      <CPartyRoomVoice roomId={roomId} authorization={headers.Authorization} invite={invite}/>');
+ room=required(room,bodyAnchor,bodyAnchor+'\n      {room.is_owner && <CPartyGuestSettings roomId={roomId} authorization={headers.Authorization}/>}');
  room=required(room,'export default CinemaPartyRoom;','const CinemaPartyRoomEntry=()=>{ const {isAuthenticated}=useCPartyAuth(); const hasToken=!!localStorage.getItem("token"); return isAuthenticated&&hasToken?<CinemaPartyRoom/>:hasToken?<div className="p-6 text-center">Подключаемся…</div>:<CPartyGuestEntry/>; };\nexport default CinemaPartyRoomEntry;');
 }
 if(!login.includes('GITUS_CPARTY_GUEST_RETURN_V1')){
