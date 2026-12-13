@@ -332,7 +332,7 @@ export default function AdminUsers() {
                 </TableHeader>
                 <TableBody>
                   {filteredUsers.map((row) => (
-                    <TableRow key={row.id} className="hover:bg-gray-50">
+                    <TableRow key={row.id} className="hover:bg-muted/50 transition-colors">
                       {row.getVisibleCells().map((cell) => (
                         <TableCell key={cell.id}>
                           {flexRender(cell.column.columnDef.cell, cell.getContext())}
