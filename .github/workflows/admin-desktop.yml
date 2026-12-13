@@ -5,8 +5,10 @@ on:
   push:
     branches:
       - update/admin-exports-20261212
+      - GITUS
     paths:
       - "admin-desktop/**"
+      - "deploy/build-gitus-admin-console.mjs"
       - "backend/cinema-transcode-worker.js"
       - "deploy/apply-cinema-format-normalization-v1.mjs"
       - "deploy/apply-cinema-existing-normalize-v1.mjs"
@@ -14,10 +16,10 @@ on:
       - ".github/workflows/admin-desktop.yml"
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
-  group: socialbird-admin-desktop-export-test
+  group: socialbird-admin-desktop-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
