@@ -7,6 +7,7 @@ if(s.includes('GITUS_ARCHIVE_OWNER_CLICK_PLAYER_V1')){
  const required=(old,next)=>{if(!s.includes(old))throw Error('Missing archive player integration: '+old.slice(0,100));s=s.replace(old,next);};
  const preview='<button className="aspect-video w-full rounded-lg bg-muted flex items-center justify-center" onClick={()=>void watch(v)}>';
  required(preview,'<button type="button" aria-label={"Открыть видео: "+v.name} className="group/preview relative aspect-video w-full overflow-hidden rounded-lg bg-muted flex items-center justify-center cursor-pointer focus-visible:ring-2 focus-visible:ring-primary" onClick={()=>void watch(v)}>');
+ s=s.replace('absolute bottom-20 right-4 bg-black/80','absolute bottom-2 right-2 bg-black/80');
  const selection='</button><button type="button" aria-label="Выбрать видео"';
  required(selection,'<span className="pointer-events-none absolute inset-0 flex items-center justify-center bg-black/20 opacity-100 transition-opacity sm:opacity-0 sm:group-hover/preview:opacity-100 sm:group-focus-visible/preview:opacity-100"><span className="flex h-14 w-14 items-center justify-center rounded-full bg-primary/90 text-primary-foreground shadow-lg"><ArchivePlay className="ml-1 h-7 w-7 fill-current"/></span></span>'+selection);
  const start=s.indexOf('  {playing&&<div role="dialog"');
