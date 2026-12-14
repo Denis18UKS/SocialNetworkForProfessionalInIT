@@ -16,7 +16,7 @@ cleanup(){ rm -rf "$stage"; }
 rollback(){ local rc=$?; trap - ERR; set +e; for f in "${touched[@]}"; do rm -rf "$f"; if [[ -e "$backup/$f" ]]; then mkdir -p "$(dirname "$f")"; cp -a "$backup/$f" "$f"; fi; done; if [[ -d "$backup/dist" ]]; then rm -rf dist; cp -a "$backup/dist" dist; fi; echo "Admin console update failed. Restored: $backup" >&2; exit "$rc"; }
 trap cleanup EXIT
 trap rollback ERR
-sources=(admin-desktop/main.cjs admin-desktop/preload.cjs admin-desktop/renderer/app.js admin-desktop/renderer/export.js admin-desktop/renderer/launcher.js admin-desktop/renderer/select.js admin-desktop/renderer/cinema.js admin-desktop/renderer/styles.css admin-desktop/renderer/cinema.css admin-desktop/renderer/index.html admin-desktop/renderer/cinema.html admin-desktop/web/browser-bridge.js deploy/apply-cinema-format-normalization-v1.mjs deploy/apply-cinema-existing-normalize-v1.mjs deploy/apply-cinema-desktop-format-v1.mjs deploy/build-gitus-admin-console.mjs deploy/apply-gitus-admin-console.mjs)
+sources=(admin-desktop/main.cjs admin-desktop/preload.cjs admin-desktop/renderer/app.js admin-desktop/renderer/export.js admin-desktop/renderer/launcher.js admin-desktop/renderer/select.js admin-desktop/renderer/guests.js admin-desktop/renderer/cinema.js admin-desktop/renderer/styles.css admin-desktop/renderer/cinema.css admin-desktop/renderer/index.html admin-desktop/renderer/cinema.html admin-desktop/web/browser-bridge.js deploy/apply-cinema-format-normalization-v1.mjs deploy/apply-cinema-existing-normalize-v1.mjs deploy/apply-cinema-desktop-format-v1.mjs deploy/build-gitus-admin-console.mjs deploy/apply-gitus-admin-console.mjs)
 for f in "${sources[@]}"; do
  run mkdir -p "$stage/$(dirname "$f")"
  run bash -c 'git show "$1:$2" > "$3/$2"' _ "$ref" "$f" "$stage"
@@ -33,6 +33,7 @@ test -s dist/index.html
 test -s dist/admin-console/browser-bridge.js
 test -s dist/admin-console/index.html
 test -s dist/admin-console/select.js
+test -s dist/admin-console/guests.js
 ! grep -Fq 'hover:bg-gray-50' src/pages/admin/AdminUsers.tsx
 ! grep -Fq 'hover:bg-gray-50' src/pages/admin/Moderation.tsx
 grep -Fq 'browser-bridge.js' dist/admin-console/index.html
