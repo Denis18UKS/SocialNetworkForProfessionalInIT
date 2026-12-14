@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# Existing SocialBird Firebase project only; never prints or uploads the service account.
+# New SocialBird Firebase project only; never prints or uploads the service account.
 set -Eeuo pipefail
 umask 077
 [[ $EUID -eq 0 ]] || { echo "Run on VPS as root";exit 1; }
 [[ $# -le 1 ]] || { echo "Usage: $0 [local-service-account.json]";exit 2; }
 APP=/opt/socialbird/current
 TARGET=/etc/socialbird/firebase-service-account.json
-PROJECT=socialbird-ru-260823-4cd5
+PROJECT=socialbird-7d5c2
 PM2_HOME=/var/lib/socialbird/.pm2
 command -v node >/dev/null
 command -v sudo >/dev/null
@@ -47,7 +47,7 @@ else
 fi
 if [[ -z "$source" ]];then
   echo "FCM_CREDENTIAL_REQUIRED"
-  echo "Existing Firebase project: $PROJECT"
+  echo "Current Firebase project: $PROJECT"
   echo "Download a service account JSON for this project and transfer it privately to this VPS."
   echo "Run this same installer with the local JSON path. No new Firebase project is required."
   exit 3
