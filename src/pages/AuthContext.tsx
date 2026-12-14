@@ -1,3 +1,5 @@
+// GITUS_PLATFORM_GUEST_AUTH_V1
+import { apiUrl } from "@/lib/settings";
 import React, { createContext, useState, useContext, ReactNode, useEffect } from "react";
 
 // Типы данных для состояния контекста
@@ -27,6 +29,8 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
 
     // Логика выхода
     const logout = () => {
+        const guestToken=localStorage.getItem("role")==="guest"?localStorage.getItem("token"):null;
+        if(guestToken)void fetch(apiUrl("/guest/leave"),{method:"POST",keepalive:true,headers:{Authorization:"Bearer "+guestToken}}).catch(()=>{});
         localStorage.removeItem("token");
         localStorage.removeItem("role");
         setIsAuthenticated(false);
