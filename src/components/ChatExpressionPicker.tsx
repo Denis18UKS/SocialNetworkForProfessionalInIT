@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import EmojiPicker, { type EmojiClickData } from "emoji-picker-react";
+import EmojiPicker, { Categories, EmojiStyle, Theme, type EmojiClickData } from "emoji-picker-react";
 import { Smile } from "lucide-react";
 import {
   loadRecentStickers,
@@ -26,7 +26,18 @@ type PopupPosition = {
 const EDGE = 8;
 const GAP = 8;
 const DESKTOP_WIDTH = 360;
-const DESKTOP_HEIGHT = 430;
+const DESKTOP_HEIGHT = 440;
+const RU_CATEGORIES = [
+  { category: Categories.SUGGESTED, name: "Недавние" },
+  { category: Categories.SMILEYS_PEOPLE, name: "Эмоции и люди" },
+  { category: Categories.ANIMALS_NATURE, name: "Животные и природа" },
+  { category: Categories.FOOD_DRINK, name: "Еда и напитки" },
+  { category: Categories.TRAVEL_PLACES, name: "Путешествия и места" },
+  { category: Categories.ACTIVITIES, name: "Занятия" },
+  { category: Categories.OBJECTS, name: "Предметы" },
+  { category: Categories.SYMBOLS, name: "Символы" },
+  { category: Categories.FLAGS, name: "Флаги" },
+];
 
 const getViewport = () => {
   const viewport = window.visualViewport;
@@ -41,8 +52,8 @@ const getViewport = () => {
 const calculatePopupPosition = (trigger: HTMLElement): PopupPosition => {
   const rect = trigger.getBoundingClientRect();
   const viewport = getViewport();
-  const width = Math.max(260, Math.min(DESKTOP_WIDTH, viewport.width - EDGE * 2));
-  const height = Math.max(300, Math.min(DESKTOP_HEIGHT, viewport.height - EDGE * 2));
+  const width = Math.max(1, Math.min(DESKTOP_WIDTH, viewport.width - EDGE * 2));
+  const height = Math.max(1, Math.min(DESKTOP_HEIGHT, viewport.height - EDGE * 2));
 
   const minLeft = viewport.left + EDGE;
   const maxLeft = viewport.left + viewport.width - width - EDGE;
@@ -69,6 +80,16 @@ const ChatExpressionPicker = ({ onEmojiSelect, onStickerSelect, disabled = false
   const [recent, setRecent] = useState<StickerItem[]>([]);
   const [activePackId, setActivePackId] = useState<number | "recent">("recent");
   const [stickersLoading, setStickersLoading] = useState(false);
+  const [stickerError, setStickerError] = useState(false);
+  const [dark, setDark] = useState(() => document.documentElement.classList.contains("dark"));
+  useEffect(() => {
+    const root = document.documentElement;
+    const sync = () => setDark(root.classList.contains("dark"));
+    const observer = new MutationObserver(sync);
+    observer.observe(root, { attributes: true, attributeFilter: ["class"] });
+    sync();
+    return () => observer.disconnect();
+  }, []);
   const triggerRef = useRef<HTMLButtonElement | null>(null);
   const popupRef = useRef<HTMLDivElement | null>(null);
 
@@ -79,16 +100,20 @@ const ChatExpressionPicker = ({ onEmojiSelect, onStickerSelect, disabled = false
 
   const loadStickers = useCallback(async () => {
     setStickersLoading(true);
+    setStickerError(false);
     try {
       const [loadedPacks, loadedRecent] = await Promise.all([
         loadStickerPacks(),
-        loadRecentStickers(),
+        loadRecentStickers().catch(() => []),
       ]);
       setPacks(loadedPacks);
       setRecent(loadedRecent);
-      if (loadedRecent.length === 0 && loadedPacks[0]) {
-        setActivePackId(Number(loadedPacks[0].id));
-      }
+      setActivePackId((current) => {
+        if (current !== "recent" && loadedPacks.some((pack) => Number(pack.id) === current)) return current;
+        return loadedRecent.length || !loadedPacks[0] ? "recent" : Number(loadedPacks[0].id);
+      });
+    } catch {
+      setStickerError(true);
     } finally {
       setStickersLoading(false);
     }
@@ -148,7 +173,7 @@ const ChatExpressionPicker = ({ onEmojiSelect, onStickerSelect, disabled = false
         <div
           ref={popupRef}
           data-chat-expression-picker="true"
-          className="fixed z-[2147483000] flex flex-col overflow-hidden rounded-2xl border border-border bg-background shadow-2xl"
+          className="fixed z-[2147483000] flex flex-col overflow-hidden rounded-2xl border border-border bg-background text-foreground shadow-2xl"
           style={{
             left: position.left,
             top: position.top,
@@ -160,7 +185,7 @@ const ChatExpressionPicker = ({ onEmojiSelect, onStickerSelect, disabled = false
           role="dialog"
           aria-label="Эмодзи и стикеры"
         >
-          <div className="flex shrink-0 gap-1 border-b border-border p-2">
+          <div className="flex shrink-0 gap-1 border-b border-border bg-muted/40 p-2">
             <button
               type="button"
               onClick={() => setTab("emoji")}
@@ -179,9 +204,13 @@ const ChatExpressionPicker = ({ onEmojiSelect, onStickerSelect, disabled = false
 
           <div className="min-h-0 flex-1 overflow-hidden">
             {tab === "emoji" ? (
-              <div className="h-full w-full [&_.epr-main]:!h-full [&_.epr-main]:!w-full [&_.epr-main]:!border-0 [&_.epr-main]:!rounded-none">
+              <div className="h-full w-full [&_.epr-main]:!h-full [&_.epr-main]:!w-full [&_.epr-main]:!border-0 [&_.epr-main]:!rounded-none [&_.epr-main]:!bg-background [&_.epr-category-label]:!bg-background [&_.epr-category-label]:!text-muted-foreground [&_.epr-search]:!bg-muted [&_.epr-search]:!text-foreground">
                 <EmojiPicker
                   onEmojiClick={handleEmoji}
+                  theme={dark ? Theme.DARK : Theme.LIGHT}
+                  emojiStyle={EmojiStyle.NATIVE}
+                  categories={RU_CATEGORIES}
+                  searchPlaceHolder="Поиск эмодзи…"
                   previewConfig={{ showPreview: false }}
                   skinTonesDisabled
                   width="100%"
@@ -194,10 +223,15 @@ const ChatExpressionPicker = ({ onEmojiSelect, onStickerSelect, disabled = false
                 <div className="min-h-0 flex-1 overflow-y-auto p-3 overscroll-contain">
                   {stickersLoading ? (
                     <div className="flex h-full items-center justify-center text-sm text-muted-foreground">Загрузка стикеров…</div>
+                  ) : stickerError ? (
+                    <div className="flex h-full flex-col items-center justify-center gap-3 p-3 text-center text-sm text-muted-foreground">
+                      Не удалось загрузить стикеры.
+                      <button type="button" className="rounded-lg bg-primary px-4 py-2 text-primary-foreground" onClick={() => void loadStickers()}>Повторить</button>
+                    </div>
                   ) : activeStickers.length === 0 ? (
                     <div className="flex h-full items-center justify-center text-sm text-muted-foreground">Здесь пока пусто</div>
                   ) : (
-                    <div className="grid grid-cols-4 gap-2 sm:grid-cols-5">
+                    <div className="grid grid-cols-4 gap-2">
                       {activeStickers.map((sticker) => (
                         <button
                           type="button"
@@ -265,7 +299,7 @@ const ChatExpressionPicker = ({ onEmojiSelect, onStickerSelect, disabled = false
         aria-label="Эмодзи и стикеры"
         aria-expanded={open}
       >
-        <Smile className="h-5 w-5 text-gray-500" />
+        <Smile className="h-5 w-5 text-muted-foreground" />
       </button>
       {popup}
     </>

@@ -50,7 +50,13 @@ export const findSticker = async (stickerId: number) => {
   return null;
 };
 
-export const stickerImageUrl = (path?: string | null) => assetUrl(path || "");
+export const stickerImageUrl = (path?: string | null) => {
+  if (!path) return "";
+  // Built-in stickers are Vite public assets, not API resources.
+  const builtIn = path.match(/^(?:https?:\/\/[^/]+)?\/?stickers\/socialbird\/(bird-(?:bug|code|coffee|hello|love|rocket|sleep|wow)\.svg)(?:[?#].*)?$/i);
+  if (builtIn) return `${import.meta.env.BASE_URL}stickers/socialbird/${builtIn[1]}`;
+  return assetUrl(path);
+};
 
 export const loadRecentStickers = async () => {
   const response = await fetch(apiUrl("/stickers/recent"), { headers: tokenHeaders() });

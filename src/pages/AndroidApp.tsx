@@ -239,6 +239,25 @@ const AndroidApp = () => {
         </Card>
       )}
 
+      {/* GITUS_LIVEKIT_TEST_APK */}
+      {!native && (
+        <Card className="border-amber-500/40">
+          <CardHeader>
+            <CardTitle>{ru ? "Новая тестовая версия — LiveKit" : "New test version — LiveKit"}</CardTitle>
+            <CardDescription>{ru ? "Новая сборка с Firebase и системными уведомлениями о звонках. Подписана другим ключом: не является обновлением установленного приложения." : "New build with Firebase and system call notifications. Different signing key; not an update to an installed app."}</CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-3">
+            <Button asChild size="lg" className="w-full gap-2 sm:w-auto">
+              <a href="/downloads/SocialBIRD-Android-LiveKit-TEST.apk" download>
+                <Download className="h-5 w-5" />
+                {ru ? "Скачать новый APK (TEST)" : "Download new APK (TEST)"}
+              </a>
+            </Button>
+            <p className="text-sm text-muted-foreground">{ru ? "Не удаляйте действующее приложение ради установки тестовой сборки. На Huawei без Google Play Services фоновые вызовы пока не гарантированы." : "Do not uninstall the existing app merely to install this test build. Background calls on Huawei without Google Play Services are not guaranteed yet."}</p>
+          </CardContent>
+        </Card>
+      )}
+
       {!native && (
         <Card>
           <CardHeader>
