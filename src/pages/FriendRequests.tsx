@@ -1,220 +1,76 @@
-import React, { useState, useEffect } from "react";
+// GITUS_COMMUNITY_ACTIONS_V1
+import { useState, useEffect, useCallback, useRef } from "react";
+import { useNavigate } from "react-router-dom";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { useToast } from "@/hooks/use-toast";
-import { AlertTriangle, UserPlus, UserX } from "lucide-react";
+import { Input } from "@/components/ui/input";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
-import { motion } from "framer-motion";
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { useToast } from "@/hooks/use-toast";
+import { UserPlus, UserCheck, UserX, Search, Inbox, RefreshCw, Clock, User } from "lucide-react";
 import { jwtDecode } from "jwt-decode";
-import { getWsUrl } from "@/lib/settings";
-import { useI18n } from "@/lib/i18n";
+import { apiUrl, assetUrl, getWsUrl } from "@/lib/settings";
 
-interface FriendRequest {
-    id: number;
-    user_id: number;
-    friend_id: number;
-    status: string;
-    created_at: string;
-    friend: {
-        username: string;
-        avatar?: string | null;
-    };
+type Direction="incoming"|"outgoing";
+type Request={user_id:number;friend_id:number;user_name:string;friend_name:string;user_tag?:string|null;avatar?:string|null};
+const PAGE_SIZE=12;
+const requestName=(r:Request)=>r.user_name||r.friend_name||"Пользователь";
+export const filterFriendRequests=(items:Request[],query:string)=>{const q=query.trim().toLowerCase().replace(/^@/,"");return items.filter(r=>!q||requestName(r).toLowerCase().includes(q)||(r.user_tag||"").toLowerCase().includes(q));};
+export default function FriendRequests(){
+ const [incoming,setIncoming]=useState<Request[]>([]),[outgoing,setOutgoing]=useState<Request[]>([]),[tab,setTab]=useState<Direction>("incoming"),[search,setSearch]=useState(""),[page,setPage]=useState(1),[loading,setLoading]=useState(true),[error,setError]=useState(""),[busy,setBusy]=useState<string|null>(null);
+ const {toast}=useToast(),navigate=useNavigate();
+ const latest=useRef(0),working=useRef(false);
+ const load=useCallback(async(showLoading=false)=>{
+  const version=++latest.current,token=localStorage.getItem("token");
+  if(showLoading)setLoading(true);
+  try{
+   if(!token)throw Error("Войдите в аккаунт.");
+   const results=await Promise.all(["/friend-requests","/friend-requests/outgoing"].map(async path=>{
+    const response=await fetch(apiUrl(path),{headers:{Authorization:"Bearer "+token},cache:"no-store"});
+    const data=await response.json().catch(()=>null);
+    if(!response.ok||!Array.isArray(data))throw Error(data?.message||"Не удалось загрузить заявки.");
+    return data as Request[];
+   }));
+   if(version===latest.current){setIncoming(results[0]);setOutgoing(results[1]);setError("");}
+  }catch(e){if(version===latest.current)setError(e instanceof Error?e.message:"Не удалось загрузить заявки.");}
+  finally{if(version===latest.current)setLoading(false);}
+ },[]);
+ useEffect(()=>{void load(true);return()=>{latest.current++;};},[load]);
+ useEffect(()=>{
+  const token=localStorage.getItem("token");if(!token)return;
+  let uid:number;try{uid=Number(jwtDecode<{id:number}>(token).id);}catch{return;}
+  const socket=new WebSocket(getWsUrl());
+  socket.onopen=()=>{socket.send(JSON.stringify({type:"AUTH",token}));void load();};
+  socket.onmessage=event=>{try{const n=JSON.parse(event.data),d=n.data||{};if(["FRIEND_REQUEST_CREATED","FRIENDSHIP_CHANGED"].includes(n.type)&&(Number(d.recipientId)===uid||[...(d.targetIds||[]),...(d.recipientIds||[])].map(Number).includes(uid)))void load();}catch{}};
+  const refresh=()=>{void load();};
+  window.addEventListener("focus",refresh);window.addEventListener("itbird-friendship-changed",refresh);
+  return()=>{socket.close();window.removeEventListener("focus",refresh);window.removeEventListener("itbird-friendship-changed",refresh);};
+ },[load]);
+ const action=async(kind:"accept"|"reject"|"cancel",other:number)=>{
+  if(working.current)return;
+  const token=localStorage.getItem("token");if(!token)return;
+  working.current=true;setBusy(kind+":"+other);
+  try{
+   const response=await fetch(apiUrl("/friend-requests/"+kind+"/"+other),{method:kind==="cancel"?"DELETE":"PATCH",headers:{Authorization:"Bearer "+token}});
+   const data=await response.json().catch(()=>null);
+   if(!response.ok)throw Error(data?.message||"Не удалось обработать заявку.");
+   latest.current++;
+   if(kind==="cancel")setOutgoing(old=>old.filter(r=>Number(r.friend_id)!==other));else setIncoming(old=>old.filter(r=>Number(r.user_id)!==other));
+   toast({title:data.message||"Готово"});await load();
+  }catch(e){toast({title:"Ошибка",description:e instanceof Error?e.message:"Не удалось обработать заявку.",variant:"destructive"});await load();}
+  finally{working.current=false;setBusy(null);}
+ };
+ const items=filterFriendRequests(tab==="incoming"?incoming:outgoing,search);
+ const pageCount=Math.max(1,Math.ceil(items.length/PAGE_SIZE)),current=Math.min(page,pageCount);
+ useEffect(()=>{if(page!==current)setPage(current);},[page,current]);
+ return <main className="mx-auto w-full min-w-0 max-w-5xl space-y-4 p-3 sm:p-5">
+  <header className="flex flex-wrap items-center justify-between gap-3"><div><h1 className="flex items-center gap-2 text-xl font-semibold sm:text-2xl"><UserPlus className="h-6 w-6"/>Заявки в друзья</h1><p className="mt-1 text-sm text-muted-foreground">Управляйте входящими и отправленными заявками</p></div><Button size="sm" variant="outline" className="gap-2" onClick={()=>void load(true)} disabled={loading||!!busy}><RefreshCw className={"h-4 w-4 "+(loading?"animate-spin":"")}/>Обновить</Button></header>
+  <div className="flex flex-col gap-3 sm:flex-row"><Tabs value={tab} onValueChange={v=>{setTab(v as Direction);setPage(1);}}><TabsList className="w-full sm:w-auto"><TabsTrigger value="incoming">Входящие ({incoming.length})</TabsTrigger><TabsTrigger value="outgoing">Исходящие ({outgoing.length})</TabsTrigger></TabsList></Tabs><div className="relative min-w-0 flex-1"><Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground"/><Input type="search" aria-label="Поиск заявок" placeholder="Поиск по имени или @username..." className="pl-9" value={search} onChange={e=>{setSearch(e.target.value);setPage(1);}}/></div></div>
+  {loading?<div className="p-8 text-center text-sm text-muted-foreground">Загрузка заявок…</div>:error?<div role="alert" className="rounded-xl border border-border p-5 text-sm text-destructive">{error}</div>:items.length===0?<div className="flex flex-col items-center gap-2 rounded-xl border border-dashed border-border p-8 text-center"><Inbox className="h-8 w-8 text-muted-foreground"/><p className="font-medium">Заявки не найдены</p><p className="text-sm text-muted-foreground">{search.trim()?"Измените поисковый запрос.":tab==="incoming"?"У вас нет новых входящих заявок.":"Нет заявок, ожидающих принятия."}</p></div>:<>
+   <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">{items.slice((current-1)*PAGE_SIZE,current*PAGE_SIZE).map(r=>{
+    const other=Number(tab==="incoming"?r.user_id:r.friend_id),name=requestName(r);
+    return <article key={tab+":"+other} className="min-w-0 overflow-hidden rounded-xl border border-border/80 bg-card transition-colors hover:border-primary/30"><div className="flex flex-col items-center gap-2 p-4 text-center"><Avatar className="h-14 w-14 border border-border"><AvatarImage src={r.avatar?assetUrl(r.avatar):undefined} alt="" className="object-cover"/><AvatarFallback className="bg-primary/15 text-lg font-semibold text-primary">{name.charAt(0).toUpperCase()}</AvatarFallback></Avatar><button type="button" className="max-w-full break-all font-semibold hover:text-primary hover:underline" onClick={()=>navigate("/users-profiles/"+encodeURIComponent(name))}>{name}</button>{r.user_tag&&<span className="max-w-full break-all text-xs text-muted-foreground">@{r.user_tag}</span>}<p className="flex items-center gap-1 text-xs text-muted-foreground"><Clock className="h-3 w-3"/>{tab==="incoming"?"Входящая заявка":"Ожидает принятия"}</p></div><div className="grid gap-2 border-t border-border/60 p-3"><Button size="sm" variant="ghost" className="gap-2" onClick={()=>navigate("/users-profiles/"+encodeURIComponent(name))}><User className="h-4 w-4"/>Профиль</Button>{tab==="incoming"?<div className="grid grid-cols-2 gap-2"><Button size="sm" className="gap-1" disabled={!!busy} onClick={()=>void action("accept",other)}><UserCheck className="h-4 w-4"/>Принять</Button><Button size="sm" variant="outline" className="gap-1" disabled={!!busy} onClick={()=>void action("reject",other)}><UserX className="h-4 w-4"/>Отклонить</Button></div>:<Button size="sm" variant="outline" className="gap-2" disabled={!!busy} onClick={()=>void action("cancel",other)}><UserX className="h-4 w-4"/>Отменить заявку</Button>}</div></article>;
+   })}</div>
+   {pageCount>1&&<nav aria-label="Страницы заявок" className="flex flex-wrap items-center justify-between gap-2"><span className="text-xs text-muted-foreground">{(current-1)*PAGE_SIZE+1}–{Math.min(current*PAGE_SIZE,items.length)} из {items.length}</span><div className="flex items-center gap-2"><Button size="sm" variant="outline" disabled={current===1} onClick={()=>setPage(current-1)}>Назад</Button><span className="text-xs">{current} / {pageCount}</span><Button size="sm" variant="outline" disabled={current===pageCount} onClick={()=>setPage(current+1)}>Вперёд</Button></div></nav>}
+  </>}
+ </main>;
 }
-
-interface DecodedToken {
-    id: number;
-}
-
-const FriendRequests = () => {
-    const [friendRequests, setFriendRequests] = useState<FriendRequest[]>([]);
-    const [isLoading, setIsLoading] = useState(true);
-    const [error, setError] = useState<string | null>(null);
-    const { toast } = useToast();
-    const { t } = useI18n();
-
-    const formatRequest = (req: any, index: number): FriendRequest => ({
-        id: req.id || req.user_id || index,
-        user_id: req.user_id,
-        friend_id: req.friend_id,
-        status: req.status,
-        created_at: req.created_at || "",
-        friend: {
-            username: req.user_name || req.friend_name || "User",
-            avatar: req.avatar || null,
-        },
-    });
-
-    useEffect(() => {
-        const fetchFriendRequests = async () => {
-            const token = localStorage.getItem("token");
-            if (!token) {
-                setIsLoading(false);
-                setError("Вы не авторизованы. Пожалуйста, войдите в систему.");
-                return;
-            }
-
-            try {
-                const response = await fetch("http://localhost:5000/friend-requests", {
-                    headers: { "Authorization": `Bearer ${token}` },
-                });
-
-                if (response.status === 500) {
-                    setError("Функция друзей временно недоступна. Обратитесь к администратору.");
-                    setIsLoading(false);
-                    return;
-                }
-
-                if (!response.ok) throw new Error(`Ошибка: ${response.status}`);
-                const data = await response.json();
-                if (!Array.isArray(data)) throw new Error("Неверная структура данных");
-                setFriendRequests(data.map(formatRequest));
-            } catch (error) {
-                console.error("Ошибка загрузки заявок:", error);
-                setError("Не удалось загрузить заявки в друзья. Попробуйте позже.");
-                toast({ title: "Ошибка", description: "Не удалось загрузить заявки", variant: "destructive" });
-            } finally {
-                setIsLoading(false);
-            }
-        };
-
-        void fetchFriendRequests();
-    }, [toast]);
-
-    useEffect(() => {
-        const token = localStorage.getItem("token");
-        if (!token) return;
-
-        let currentUserId: number | null = null;
-        try {
-            currentUserId = jwtDecode<DecodedToken>(token).id;
-        } catch {
-            return;
-        }
-
-        const socket = new WebSocket(getWsUrl());
-        socket.onopen = () => socket.send(JSON.stringify({ type: "AUTH", token }));
-        socket.onmessage = (event) => {
-            const notification = JSON.parse(event.data);
-            if (notification.type !== "FRIEND_REQUEST_CREATED") return;
-            if (notification.data.recipientId !== currentUserId && !notification.data.recipientIds?.includes(currentUserId)) return;
-
-            const incomingRequest = formatRequest(notification.data.request, Date.now());
-            setFriendRequests((prev) => {
-                if (prev.some((request) => request.user_id === incomingRequest.user_id)) return prev;
-                return [incomingRequest, ...prev];
-            });
-
-            toast({
-                title: "Новая заявка в друзья",
-                description: `${incomingRequest.friend.username} хочет добавить вас в друзья`,
-            });
-        };
-
-        return () => socket.close();
-    }, [toast]);
-
-    const handleAcceptRequest = async (friendId: number) => {
-        const token = localStorage.getItem("token");
-        if (!token) return;
-        try {
-            const response = await fetch(`http://localhost:5000/friend-requests/accept/${friendId}`, {
-                method: "PATCH",
-                headers: { "Authorization": `Bearer ${token}` },
-            });
-            if (!response.ok) throw new Error(`Ошибка принятия: ${response.status}`);
-            setFriendRequests(prev => prev.filter(req => req.user_id !== friendId));
-            toast({ title: t("friendRequestAccepted"), description: "Вы стали друзьями!" });
-        } catch (error) {
-            console.error("Ошибка принятия заявки:", error);
-            toast({ title: "Ошибка", description: "Не удалось принять заявку", variant: "destructive" });
-        }
-    };
-
-    const handleRejectRequest = async (friendId: number) => {
-        const token = localStorage.getItem("token");
-        if (!token) return;
-        try {
-            const response = await fetch(`http://localhost:5000/friend-requests/reject/${friendId}`, {
-                method: "PATCH",
-                headers: { "Authorization": `Bearer ${token}` },
-            });
-            if (!response.ok) throw new Error(`Ошибка отклонения: ${response.status}`);
-            setFriendRequests(prev => prev.filter(req => req.user_id !== friendId));
-            toast({ title: t("friendRequestRejected"), description: "", variant: "destructive" });
-        } catch (error) {
-            console.error("Ошибка отклонения заявки:", error);
-            toast({ title: "Ошибка", description: "Не удалось отклонить заявку", variant: "destructive" });
-        }
-    };
-
-    return (
-        <div className="min-h-full w-full min-w-0 overflow-x-hidden bg-gray-50 p-0 dark:bg-gray-900 sm:p-2 lg:p-4">
-            <div className="mx-auto w-full min-w-0 max-w-4xl">
-                <Card className="w-full min-w-0 overflow-hidden shadow-lg">
-                    <CardHeader className="min-w-0 border-b px-3 py-4 sm:px-6">
-                        <CardTitle className="flex min-w-0 items-center gap-2 text-xl sm:text-2xl">
-                            <UserPlus className="h-5 w-5 shrink-0 sm:h-6 sm:w-6" />
-                            <span className="min-w-0 break-words">{t("friendRequests")}</span>
-                        </CardTitle>
-                    </CardHeader>
-                    <CardContent className="min-w-0 p-0">
-                        {isLoading ? (
-                            <div className="p-6 text-center text-sm text-muted-foreground">...</div>
-                        ) : error ? (
-                            <div className="p-4 text-center text-sm text-destructive sm:p-6">{error}</div>
-                        ) : friendRequests.length === 0 ? (
-                            <div className="p-6 text-center text-gray-500 dark:text-gray-400 sm:p-8">
-                                <AlertTriangle className="mx-auto mb-3 h-10 w-10 sm:h-12 sm:w-12" />
-                                <p className="text-base sm:text-lg">{t("friendRequestsEmpty")}</p>
-                            </div>
-                        ) : (
-                            <ul className="min-w-0 divide-y divide-gray-200 dark:divide-gray-700">
-                                {friendRequests.map((request) => (
-                                    <motion.li
-                                        key={request.user_id}
-                                        initial={{ opacity: 0, y: 10 }}
-                                        animate={{ opacity: 1, y: 0 }}
-                                        className="min-w-0 p-3 transition-colors hover:bg-gray-50 dark:hover:bg-gray-800 sm:p-4"
-                                    >
-                                        <div className="flex min-w-0 flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                                            <div className="flex w-full min-w-0 items-center gap-3 sm:w-auto sm:flex-1">
-                                                <Avatar className="h-10 w-10 shrink-0 sm:h-11 sm:w-11">
-                                                    {request.friend.avatar && <AvatarImage src={`http://localhost:5000${request.friend.avatar}`} />}
-                                                    <AvatarFallback>{request.friend.username.charAt(0)}</AvatarFallback>
-                                                </Avatar>
-                                                <div className="min-w-0 flex-1">
-                                                    <p className="min-w-0 break-words font-medium leading-tight sm:truncate">{request.friend.username}</p>
-                                                </div>
-                                            </div>
-                                            <div className="grid w-full min-w-0 grid-cols-2 gap-2 sm:flex sm:w-auto sm:shrink-0">
-                                                <Button
-                                                    size="sm"
-                                                    className="min-w-0 w-full gap-1 bg-green-600 px-2 hover:bg-green-700 sm:w-auto sm:px-3"
-                                                    onClick={() => handleAcceptRequest(request.user_id)}
-                                                >
-                                                    <UserPlus className="h-4 w-4 shrink-0" />
-                                                    <span className="truncate">{t("friendRequestAccept")}</span>
-                                                </Button>
-                                                <Button
-                                                    size="sm"
-                                                    variant="destructive"
-                                                    className="min-w-0 w-full gap-1 px-2 sm:w-auto sm:px-3"
-                                                    onClick={() => handleRejectRequest(request.user_id)}
-                                                >
-                                                    <UserX className="h-4 w-4 shrink-0" />
-                                                    <span className="truncate">{t("friendRequestReject")}</span>
-                                                </Button>
-                                            </div>
-                                        </div>
-                                    </motion.li>
-                                ))}
-                            </ul>
-                        )}
-                    </CardContent>
-                </Card>
-            </div>
-        </div>
-    );
-};
-
-export default FriendRequests;
