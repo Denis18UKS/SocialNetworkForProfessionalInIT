@@ -11,7 +11,11 @@ import { format } from "date-fns";
 import { ru } from "date-fns/locale";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 
+// GITUS_REPO_VISIBILITY_V1
+import { Eye, EyeOff } from "lucide-react";
 interface Repository {
+  externalId?: string;
+  hidden?: boolean;
   name: string;
   html_url: string;
   stargazers_count?: number;
@@ -59,6 +63,7 @@ const MyProfile = () => {
   const [loading, setLoading] = useState(true);
   const [downloadLoading, setDownloadLoading] = useState(false);
   const [repoRefreshing, setRepoRefreshing] = useState(false);
+  const [visibilityBusy,setVisibilityBusy]=useState(false);
   const [repoCacheVersion, setRepoCacheVersion] = useState(0);
   const [searchTerm, setSearchTerm] = useState("");
   const [showScrollButton, setShowScrollButton] = useState(false);
@@ -107,19 +112,7 @@ const MyProfile = () => {
         setRepositories(github);
         setFilteredRepositories(github);
 
-        if (!data.repositories || data.repositories.length === 0) {
-          const backupResponse = await fetch("http://localhost:5000/profile/repositories", {
-            headers: {
-              Authorization: `Bearer ${token}`,
-            },
-          });
-
-          if (backupResponse.ok) {
-            const backupData = await backupResponse.json();
-            setRepositories(backupData.repositories || []);
-            setFilteredRepositories(backupData.repositories || []);
-          }
-        }
+        
       } catch (error) {
         toast({
           title: "Ошибка",
@@ -148,8 +141,9 @@ const MyProfile = () => {
     const source = activeProvider === "github" ? githubRepositories : gitlabRepositories;
     setRepositories(source);
     setFilteredRepositories(source.filter(repo => repo.name.toLowerCase().includes(searchTerm.toLowerCase())));
-    setRepoPage(1);
+    setRepoPage(page=>Math.min(page,Math.max(1,Math.ceil(source.filter(repo=>repo.name.toLowerCase().includes(searchTerm.toLowerCase())).length/10))));
   }, [activeProvider, githubRepositories, gitlabRepositories]);
+  useEffect(()=>setRepoPage(1),[activeProvider]);
 
   const refreshRepositories = async () => {
     const token = localStorage.getItem("token");
@@ -190,12 +184,25 @@ const MyProfile = () => {
     }
   };
 
+  const changeRepoVisibility=async(repo:Repository)=>{
+    if(!repo.externalId||repoRefreshing||visibilityBusy)return;
+    const provider=activeProvider,externalId=String(repo.externalId),hidden=!repo.hidden;
+    setVisibilityBusy(true);
+    try{
+      const response=await fetch("http://localhost:5000/profile/repositories/visibility",{method:"PUT",headers:{Authorization:"Bearer "+(localStorage.getItem("token")||""),"Content-Type":"application/json"},body:JSON.stringify({provider,externalId,hidden})});
+      const data=await response.json().catch(()=>({}));
+      if(!response.ok)throw Error(data.message||"Не удалось сохранить видимость");
+      const update=(items:Repository[])=>items.map(item=>String(item.externalId)===externalId?{...item,hidden:Boolean(data.hidden)}:item);
+      if(provider==="github")setGithubRepositories(update);else setGitlabRepositories(update);
+      toast({title:hidden?"Репозиторий скрыт в SocialBird":"Репозиторий снова виден в SocialBird",description:"Настройки в GitHub и GitLab не изменены."});
+    }catch(error){toast({title:"Ошибка",description:error instanceof Error?error.message:"Не удалось сохранить видимость",variant:"destructive"});}
+    finally{setVisibilityBusy(false);}
+  };
   const handleDownload = async (repoName: string) => {
     setDownloadLoading(true);
     try {
-      const response = await fetch(
-        `http://localhost:5000/github/repos/${user?.github_username}/${repoName}/download`
-      );
+      const response = await fetch(`http://localhost:5000/github/repos/${user?.github_username}/${repoName}/download`, {headers:{Authorization:"Bearer "+(localStorage.getItem("token")||"")},cache:"no-store"});
+      if(!response.ok)throw new Error("Репозиторий недоступен");
       const blob = await response.blob();
       const url = window.URL.createObjectURL(blob);
       const a = document.createElement('a');
@@ -310,7 +317,7 @@ const MyProfile = () => {
                 <Button
                   variant="outline"
                   onClick={refreshRepositories}
-                  disabled={repoRefreshing}
+                  disabled={repoRefreshing||visibilityBusy}
                   className="gap-2"
                 >
                   <RefreshCw className={`h-4 w-4 ${repoRefreshing ? "animate-spin" : ""}`} />
@@ -344,12 +351,14 @@ const MyProfile = () => {
                 <ul className="space-y-6">
                   {filteredRepositories.slice((repoPage - 1) * 10, repoPage * 10).map((repo, index) => (
                     <RepositoryItem
-                      key={`${activeProvider}-${repo.name}-${repoCacheVersion}`}
+                      key={`${activeProvider}-${repo.externalId||repo.html_url}-${repoCacheVersion}`}
                       repo={repo}
                       user={user}
                       provider={activeProvider}
                       onDownload={handleDownload}
                       downloadLoading={downloadLoading}
+                      onVisibility={()=>void changeRepoVisibility(repo)}
+                      visibilityBusy={visibilityBusy||repoRefreshing}
                     />
                   ))}
                 </ul>
@@ -391,12 +400,14 @@ const MyProfile = () => {
   );
 };
 
-const RepositoryItem = ({ repo, user, provider, onDownload, downloadLoading }: {
+const RepositoryItem = ({ repo, user, provider, onDownload, downloadLoading,onVisibility,visibilityBusy }: {
   repo: Repository,
   user: User,
   provider: "github" | "gitlab",
   onDownload: (repoName: string) => void,
-  downloadLoading: boolean
+  downloadLoading: boolean,
+  onVisibility:()=>void,
+  visibilityBusy:boolean
 }) => {
   const [commits, setCommits] = useState<Commit[]>([]);
   const [files, setFiles] = useState<FileInfo[]>([]);
@@ -409,9 +420,8 @@ const RepositoryItem = ({ repo, user, provider, onDownload, downloadLoading }: {
 
   const fetchBranches = async (repoName: string) => {
     try {
-      const response = await fetch(
-        `http://localhost:5000/github/repos/${user.github_username}/${repoName}/branches`
-      );
+      const response = await fetch(`http://localhost:5000/github/repos/${user.github_username}/${repoName}/branches`, {headers:{Authorization:"Bearer "+(localStorage.getItem("token")||"")},cache:"no-store"});
+      if(!response.ok)throw new Error("Репозиторий недоступен");
       const data = await response.json();
       const branchNames = Array.isArray(data) ? data.map(branch => branch.name) : [];
       setBranches(branchNames);
@@ -432,9 +442,8 @@ const RepositoryItem = ({ repo, user, provider, onDownload, downloadLoading }: {
   const fetchCommits = async (repoName: string, branch: string = selectedBranch) => {
     setActiveSection("commits");
     try {
-      const response = await fetch(
-        `http://localhost:5000/github/repos/${user.github_username}/${repoName}/commits?sha=${branch}`
-      );
+      const response = await fetch(`http://localhost:5000/github/repos/${user.github_username}/${repoName}/commits?sha=${branch}`, {headers:{Authorization:"Bearer "+(localStorage.getItem("token")||"")},cache:"no-store"});
+      if(!response.ok)throw new Error("Репозиторий недоступен");
       const data = await response.json();
       setCommits(Array.isArray(data) ? data : []);
     } catch (error) {
@@ -451,9 +460,8 @@ const RepositoryItem = ({ repo, user, provider, onDownload, downloadLoading }: {
     try {
       const encodedPath = path.split("/").filter(Boolean).map(encodeURIComponent).join("/");
       const pathSuffix = encodedPath ? `/${encodedPath}` : "";
-      const response = await fetch(
-        `http://localhost:5000/github/repos/${user.github_username}/${repoName}/contents${pathSuffix}?ref=${branch}`
-      );
+      const response = await fetch(`http://localhost:5000/github/repos/${user.github_username}/${repoName}/contents${pathSuffix}?ref=${branch}`, {headers:{Authorization:"Bearer "+(localStorage.getItem("token")||"")},cache:"no-store"});
+      if(!response.ok)throw new Error("Репозиторий недоступен");
       const data = await response.json();
       setFiles(Array.isArray(data) ? data : []);
       setCurrentPath(path);
@@ -523,6 +531,7 @@ const RepositoryItem = ({ repo, user, provider, onDownload, downloadLoading }: {
           >
             {repo.name}
           </a>
+          <span className={"mt-1 inline-flex items-center gap-1 rounded-full px-2 py-1 text-xs "+(repo.hidden?"bg-muted text-muted-foreground":"bg-primary/10 text-primary")}>{repo.hidden?<EyeOff size={13}/>:<Eye size={13}/>} {repo.hidden?"Скрыт в SocialBird":"Публичный в SocialBird"}</span>
           <div className="flex items-center mt-1 space-x-4 text-sm text-gray-600 dark:text-gray-400">
             {repo.stargazers_count !== undefined && (
               <span className="flex items-center">
@@ -538,6 +547,7 @@ const RepositoryItem = ({ repo, user, provider, onDownload, downloadLoading }: {
           </div>
         </div>
         <div className="flex flex-wrap gap-2">
+          <Button type="button" size="sm" variant="outline" className="gap-2" disabled={visibilityBusy||!repo.externalId} title={!repo.externalId?"Обновите список репозиториев":"Меняет видимость только в SocialBird"} onClick={onVisibility}>{repo.hidden?<Eye size={16}/>:<EyeOff size={16}/>} {repo.hidden?"Показать":"Скрыть"}</Button>
           {provider === "github" && (
             <>
               <Button
