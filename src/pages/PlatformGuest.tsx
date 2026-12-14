@@ -1,3 +1,4 @@
+// GITUS_GUEST_PROFILE_FIX_V2
 import { useEffect, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { useAuth } from "@/pages/AuthContext";
@@ -8,7 +9,7 @@ import { Input } from "@/components/ui/input";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 
 type Invite={label:string;expiresAt:number;sessionSeconds:number};
-type Guest={nickname:string;github?:string;expiresAt:number;limits:Record<string,number>};
+type Guest={needsRepair?:boolean;nickname:string;github?:string;expiresAt:number;limits:Record<string,number>};
 const request=async(path:string,body?:unknown,auth=false)=>{
  const response=await fetch(apiUrl(path),{method:body===undefined?"GET":"POST",headers:{...(body===undefined?{}:{"Content-Type":"application/json"}),...(auth?{Authorization:"Bearer "+(localStorage.getItem("token")||"")}:{})},body:body===undefined?undefined:JSON.stringify(body),cache:"no-store",referrerPolicy:"no-referrer"});
  const data=await response.json().catch(()=>({}));
@@ -38,7 +39,7 @@ export default function PlatformGuestEntry(){
  return <Card className="mx-auto mt-8 max-w-md"><CardHeader><CardTitle>Приглашение в SocialBird</CardTitle><CardDescription>{info?.label||"Закрытый гостевой доступ"}</CardDescription></CardHeader><CardContent className="space-y-4">
   {error&&<p role="alert" className="text-sm text-destructive">{error}</p>}
   {loggedIn?<><p>Вы уже вошли в аккаунт. Чтобы воспользоваться приглашением, сначала выйдите.</p><Button variant="outline" onClick={()=>{logout();navigate("/invite#"+invite,{replace:true});}}>Выйти из аккаунта</Button><Button variant="ghost" onClick={()=>navigate("/profile")}>Открыть профиль</Button></>:info?<form className="space-y-3" onSubmit={e=>{e.preventDefault();void join();}}>
-   <label className="block text-sm" htmlFor="guest-nick">Никнейм *</label><Input id="guest-nick" value={nickname} onChange={e=>setNickname(e.target.value)} minLength={2} maxLength={32} required autoComplete="nickname"/>
+   <label className="block text-sm" htmlFor="guest-nick">Никнейм *</label><Input id="guest-nick" value={nickname} onChange={e=>setNickname(e.target.value)} minLength={2} maxLength={27} pattern="[A-Za-z0-9_]{2,27}" required autoComplete="nickname"/>
    <label className="block text-sm" htmlFor="guest-github">GitHub username (необязательно)</label><Input id="guest-github" value={github} onChange={e=>setGithub(e.target.value)} maxLength={39} autoComplete="off"/>
    <p className="text-xs text-muted-foreground">Публичные репозитории отображаются для ознакомления. Владение аккаунтом GitHub не подтверждается. Почта и пароль для входа не нужны.</p>
    <p className="text-sm">Ссылка действует до {date(info.expiresAt)}. Сессия — до {Math.floor(info.sessionSeconds/3600)} ч, не дольше срока ссылки.</p>
@@ -55,7 +56,7 @@ export function PlatformGuestGuard(){
   let disposed=false,running=false;
   const check=async()=>{
    if(disposed||running)return;running=true;
-   try{await request("/guest/me",undefined,true);}catch(e){if(!disposed&&[401,403].includes((e as {status?:number}).status||0)){logout();window.location.replace("/login");}}finally{running=false;}
+   try{const data=await request("/guest/me",undefined,true);if(data.needsRepair&&window.location.pathname!=="/guest/account")navigate("/guest/account",{replace:true});}catch(e){if(!disposed&&[401,403].includes((e as {status?:number}).status||0)){logout();window.location.replace("/login");}}finally{running=false;}
   };
   void check();const timer=window.setInterval(()=>void check(),10000);
   const onStorage=(e:StorageEvent)=>{if(e.key==="token"&&!e.newValue)window.location.replace("/login");};
@@ -65,9 +66,10 @@ export function PlatformGuestGuard(){
  return null;
 }
 export function PlatformGuestAccount(){
- const {role,logout}=useAuth();
+ const {role,logout,login}=useAuth();
+ const [repairNick,setRepairNick]=useState(""),[repairGithub,setRepairGithub]=useState("");
  const [guest,setGuest]=useState<Guest|null>(null),[error,setError]=useState(""),[username,setUsername]=useState(""),[email,setEmail]=useState(""),[password,setPassword]=useState(""),[challenge,setChallenge]=useState(""),[code,setCode]=useState(""),[busy,setBusy]=useState(false);
- useEffect(()=>{if(role==="guest")request("/guest/me",undefined,true).then(d=>{setGuest(d);setUsername(d.nickname);}).catch(e=>setError(e.message));},[role]);
+ useEffect(()=>{if(role==="guest")request("/guest/me",undefined,true).then(d=>{setGuest(d);setUsername(d.nickname);setRepairNick(d.nickname);setRepairGithub(d.github||"");}).catch(e=>setError(e.message));},[role]);
  const submit=async()=>{
   if(busy)return;setBusy(true);setError("");
   try{
@@ -78,6 +80,7 @@ export function PlatformGuestAccount(){
  if(role!=="guest")return <Card className="mx-auto max-w-md"><CardContent className="p-6">Этот раздел доступен временным гостям.</CardContent></Card>;
  return <Card className="mx-auto max-w-lg"><CardHeader><CardTitle>Гостевая сессия</CardTitle><CardDescription>{guest?"Доступ до "+date(guest.expiresAt):"Временный доступ"}</CardDescription></CardHeader><CardContent className="space-y-4">
   {guest&&<div className="rounded-lg border p-3 text-sm text-muted-foreground">20 сообщений в минуту, 150 в сутки; 5 заявок в друзья и 5 публикаций в сутки; 5 исходящих звонков в час. Файлы до 5 МиБ на запрос, до 20 МиБ в сутки.</div>}
+  {guest?.needsRepair&&<form className="space-y-2 rounded-lg border p-3" onSubmit={async e=>{e.preventDefault();setError("");setBusy(true);try{const d=await request("/guest/repair",{nickname:repairNick,github:repairGithub},true);login(d.token,"guest");window.location.replace("/profile");}catch(e){setError(e instanceof Error?e.message:String(e));}finally{setBusy(false);}}}><p>Имя или GitHub уже заняты либо ник не соответствует формату. Выберите другие данные. Переписки сохранятся.</p><Input value={repairNick} onChange={e=>setRepairNick(e.target.value)} minLength={2} maxLength={27} pattern="[A-Za-z0-9_]{2,27}" required/><Input value={repairGithub} onChange={e=>setRepairGithub(e.target.value)} placeholder="GitHub (необязательно)"/><Button disabled={busy} type="submit">Исправить данные</Button></form>}
   <h2 className="font-semibold">Создать постоянный аккаунт</h2><p className="text-sm text-muted-foreground">После подтверждения почты сохранятся ID профиля, переписки и контакты. Публичный GitHub-профиль можно привязать позже в настройках.</p>
   {error&&<p role="alert" className="text-sm text-destructive">{error}</p>}
   <form className="space-y-3" onSubmit={e=>{e.preventDefault();void submit();}}>
