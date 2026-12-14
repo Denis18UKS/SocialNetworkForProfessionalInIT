@@ -390,7 +390,7 @@ app.use('/uploads/news', express.static(path.join(__dirname, 'uploads', 'news'))
 app.use('/uploads/posts', express.static(path.join(__dirname, 'uploads', 'posts')));
 app.use('/uploads/chat_files', express.static(path.join(__dirname, 'uploads', 'chat_files')));
 
-app.use('/github', githubRoutes);
+// GitHub routes are registered with the repository visibility guard below.
 
 // Устанавливаем заголовок Content-Type с кодировкой UTF-8
 app.use((req, res, next) => {
@@ -605,6 +605,9 @@ const gitlabHeaders = process.env.GITLAB_PERSONAL_ACCESS_TOKEN
     ? { 'PRIVATE-TOKEN': process.env.GITLAB_PERSONAL_ACCESS_TOKEN }
     : {};
 
+// GITUS_REPO_VISIBILITY_V1
+const {createRepositoryVisibility,isPublicRepo}=require("./repository-visibility.cjs");
+const repositoryVisibility=createRepositoryVisibility(db);
 const normalizeRepo = (repo, provider) => ({
     provider,
     externalId: String(repo.id || repo.node_id || repo.name),
@@ -622,7 +625,7 @@ const fetchPaginatedRepos = async (provider, username) => {
 
     while (true) {
         const url = provider === 'gitlab'
-            ? `https://gitlab.com/api/v4/users/${encodeURIComponent(username)}/projects?per_page=${perPage}&page=${page}&simple=true&order_by=updated_at`
+            ? `https://gitlab.com/api/v4/users/${encodeURIComponent(username)}/projects?per_page=${perPage}&page=${page}&simple=true&visibility=public&order_by=updated_at`
             : `https://api.github.com/users/${encodeURIComponent(username)}/repos?per_page=${perPage}&page=${page}&sort=updated`;
 
         const { data } = await axios.get(url, {
@@ -630,7 +633,7 @@ const fetchPaginatedRepos = async (provider, username) => {
         });
 
         if (!Array.isArray(data) || data.length === 0) break;
-        repos.push(...data.map((repo) => normalizeRepo(repo, provider)).filter((repo) => repo.name && repo.html_url));
+        repos.push(...data.filter(repo=>isPublicRepo(repo,provider)).map((repo) => normalizeRepo(repo, provider)).filter((repo) => repo.name && repo.html_url));
         if (data.length < perPage) break;
         page += 1;
     }
@@ -664,7 +667,7 @@ const saveRepositories = async (userId, provider, repositories) => {
 
 const getCachedRepositories = async (userId, provider) => {
     const [repos] = await db.query(
-        `SELECT repo_name AS name, repo_url AS html_url, provider, language, stargazers_count, forks_count
+        `SELECT repo_name AS name, repo_url AS html_url, provider, language, stargazers_count, forks_count, repo_external_id AS externalId
         FROM repositories WHERE user_id = ? AND provider = ?
         ORDER BY stargazers_count DESC, repo_name ASC`,
         [userId, provider]
@@ -677,13 +680,16 @@ const getRepositoriesForUser = async (userId, provider, username, options = {}) 
     let cached = await getCachedRepositories(userId, provider);
     if (!username) return [];
 
-    const shouldRefresh = forceRefresh || cached.length === 0;
+    const verified=await repositoryVisibility.verified(userId,provider,username);
+    if(!verified)cached=[];
+    const shouldRefresh = forceRefresh || !verified || cached.length === 0 || cached.some(r=>!r.externalId);
 
     if (!shouldRefresh) return cached;
 
     try {
         const fresh = await fetchPaginatedRepos(provider, username);
         await saveRepositories(userId, provider, fresh);
+        await repositoryVisibility.markVerified(userId,provider,username);
         cached = await getCachedRepositories(userId, provider);
     } catch (error) {
         console.error(`Ошибка получения ${provider} репозиториев:`, error.message);
@@ -1245,10 +1251,13 @@ app.get("/users", async (req, res) => {
     }
 });
 
+repositoryVisibility.install({app,auth:verifyToken,getUserForGithubUsername,getRepositoriesForUser,axios,githubHeaders,githubRoutes});
 // Получение локальной копии репозиториев пользователя
 app.get("/profile/repositories", verifyToken, async (req, res) => {
     const userId = req.user.id;
     const provider = req.query.provider || 'github';
+    res.set('Cache-Control','private, no-store');
+    if(!['github','gitlab'].includes(provider))return res.status(400).json({message:'Неизвестный провайдер.'});
     const forceRefresh = req.query.refresh === '1' || req.query.refresh === 'true';
     try {
         const [users] = await db.query(
@@ -1267,7 +1276,7 @@ app.get("/profile/repositories", verifyToken, async (req, res) => {
             forceRefresh,
             failOnRefreshError: forceRefresh && provider === 'github',
         });
-        res.json({ repositories: repos });
+        res.json({ repositories: await repositoryVisibility.decorate(userId,provider,repos,userId) });
     } catch (err) {
         console.error(err);
         res.status(500).json({ message: "Ошибка при получении репозиториев из БД" });
@@ -1354,11 +1363,14 @@ app.get('/profile', verifyToken, async (req, res) => {
         });
         const gitlabRepositories = await getRepositoriesForUser(profile.id, 'gitlab', profile.gitlab_username || profile.github_username, { forceRefresh });
 
+        res.set('Cache-Control','private, no-store');
+        const visibleGithub=await repositoryVisibility.decorate(profile.id,'github',githubRepositories,req.user.id);
+        const visibleGitlab=await repositoryVisibility.decorate(profile.id,'gitlab',gitlabRepositories,req.user.id);
         res.status(200).json({
             user: profile,
-            repositories: githubRepositories,
-            githubRepositories,
-            gitlabRepositories,
+            repositories: visibleGithub,
+            githubRepositories: visibleGithub,
+            gitlabRepositories: visibleGitlab,
         });
     } catch (err) {
         console.error(err);
@@ -1523,11 +1535,14 @@ app.get('/users/:username', verifyToken, async (req, res) => {
         const githubRepositories = await getRepositoriesForUser(profile.id, 'github', profile.github_username, { forceRefresh });
         const gitlabRepositories = await getRepositoriesForUser(profile.id, 'gitlab', profile.gitlab_username || profile.github_username, { forceRefresh });
 
+        res.set('Cache-Control','private, no-store');
+        const visibleGithub=await repositoryVisibility.decorate(profile.id,'github',githubRepositories,req.user.id);
+        const visibleGitlab=await repositoryVisibility.decorate(profile.id,'gitlab',gitlabRepositories,req.user.id);
         res.status(200).json({
             user: profile,
-            repositories: githubRepositories,
-            githubRepositories,
-            gitlabRepositories,
+            repositories: visibleGithub,
+            githubRepositories: visibleGithub,
+            gitlabRepositories: visibleGitlab,
         });
     } catch (err) {
         console.error('Ошибка в обработке запроса:', err);
@@ -3471,7 +3486,8 @@ app.get('/repositories/:github_username', verifyToken, async (req, res) => {
         const forceRefresh = req.query.refresh === '1' || req.query.refresh === 'true';
         const repositories = await getRepositoriesForUser(users[0].id, 'github', github_username, { forceRefresh });
 
-        res.status(200).json(repositories);
+        res.set('Cache-Control','private, no-store');
+        res.status(200).json(await repositoryVisibility.decorate(users[0].id,'github',repositories,req.user.id));
 
     } catch (error) {
         console.error('Ошибка при получении репозиториев:', error);
