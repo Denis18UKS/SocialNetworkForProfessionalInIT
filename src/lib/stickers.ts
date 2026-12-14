@@ -65,14 +65,14 @@ export const loadRecentStickers = async () => {
   return Array.isArray(data?.stickers) ? data.stickers : [];
 };
 
-export const sendSticker = async (scope: "personal" | "group", chatId: number, stickerId: number) => {
+export const sendSticker = async (scope: "personal" | "group", chatId: number, stickerId: number, replyToId?: number | null) => {
   const response = await fetch(apiUrl("/stickers/send"), {
     method: "POST",
     headers: {
       ...tokenHeaders(),
       "Content-Type": "application/json",
     },
-    body: JSON.stringify({ scope, chatId, stickerId }),
+    body: JSON.stringify({ scope, chatId, stickerId, replyToId }),
   });
   const data = await response.json().catch(() => null);
   if (!response.ok) throw new Error(data?.message || "Не удалось отправить стикер");

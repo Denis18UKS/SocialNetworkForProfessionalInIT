@@ -50,6 +50,8 @@ import VoiceCallControls from "@/components/VoiceCallControls";
 import VoiceMessageBubble from "@/components/VoiceMessageBubble";
 import ChatExpressionPicker from "@/components/ChatExpressionPicker";
 import StickerBubble from "@/components/StickerBubble";
+import ChatMessageText from "@/components/ChatMessageText";
+import { ReplyComposer, ReplyQuote, ReplyAction, useReplyGestures, isExpressionMessage } from "@/components/ChatReply";
 import { sendSticker } from "@/lib/stickers";
 
 import { Mic } from 'lucide-react';
@@ -91,6 +93,7 @@ interface GroupMessage {
     is_pinned?: boolean | number;
     self_pinned?: boolean | number;
     sticker_id?: number | null;
+    reply_to_id?: number | null;
 }
 
 interface DecodedToken {
@@ -153,6 +156,11 @@ const GroupChats = () => {
     const [selectedChat, setSelectedChat] = useState<GroupChat | null>(null);
     const [messages, setMessages] = useState<GroupMessage[]>([]);
     const [newMessage, setNewMessage] = useState('');
+    // GITUS_REPLY_V1
+    const [replyTarget, setReplyTarget] = useState<GroupMessage | null>(null);
+    const replyGestures = useReplyGestures();
+    useEffect(() => { setReplyTarget(null); }, [chatId]);
+    const clearSentReply = (id: number | null | undefined) => setReplyTarget(current => current?.id === id ? null : current);
     const [groupChats, setGroupChats] = useState<GroupChat[]>([]);
     const [filteredChats, setFilteredChats] = useState<GroupChat[]>([]);
     const [searchQuery, setSearchQuery] = useState('');
@@ -854,7 +862,7 @@ const GroupChats = () => {
         }
     };
 
-    const sendMediaMessage = async (file: File, messageText = newMessage.trim()) => {
+    const sendMediaMessage = async (file: File, messageText = newMessage.trim(), replyId = replyTarget && Number(replyTarget.group_chat_id) === Number(selectedChat?.id || chatId) ? replyTarget.id : null) => {
         const token = localStorage.getItem("token");
         if (!token || !selectedChat) {
             toast.error('Чат не выбран или нет токена');
@@ -866,6 +874,7 @@ const GroupChats = () => {
             const transportFile = makeTransportFile(file);
         formData.append('media', transportFile, transportFile.name);
             formData.append('message', messageText);
+        if (replyId) formData.append('replyToId', String(replyId));
 
             const response = await fetch(`http://localhost:5000/group-chats/${selectedChat.id}/upload`, {
                 method: 'POST',
@@ -877,7 +886,8 @@ const GroupChats = () => {
 
             if (!response.ok) throw new Error('Ошибка при отправке сообщения');
             const sentMessage = await response.json();
-            setMessages(prev => [...prev, sentMessage]);
+            setMessages(prev => prev.some(m => m.id === sentMessage.id) ? prev : [...prev, sentMessage]);
+            clearSentReply(replyId);
             setNewMessage('');
             setMediaFile(null);
             setTimeout(scrollToBottom, 100);
@@ -900,8 +910,10 @@ const GroupChats = () => {
         const targetChatId = Number(selectedChat?.id || chatId);
         if (!targetChatId) return;
         try {
-            const sentMessage = await sendSticker('group', targetChatId, stickerId);
-            setMessages((current) => [...current, sentMessage]);
+            const replyId = replyTarget && Number(replyTarget.group_chat_id) === Number(selectedChat?.id || chatId) ? replyTarget.id : null;
+            const sentMessage = await sendSticker('group', targetChatId, stickerId, replyId);
+            clearSentReply(replyId);
+            setMessages(current => current.some(m => m.id === sentMessage.id) ? current : [...current, sentMessage]);
             window.setTimeout(scrollToBottom, 100);
         } catch (error) {
             toast.error(error instanceof Error ? error.message : 'Не удалось отправить стикер');
@@ -909,6 +921,7 @@ const GroupChats = () => {
     };
 
     const sendMessage = async () => {
+        const replyId = replyTarget && Number(replyTarget.group_chat_id) === Number(selectedChat?.id || chatId) ? replyTarget.id : null;
         if (newMessage.trim() === '' && !mediaFile) return;
 
         if (mediaFile) {
@@ -929,11 +942,12 @@ const GroupChats = () => {
                     'Authorization': `Bearer ${token}`,
                     'Content-Type': 'application/json'
                 },
-                body: JSON.stringify({ message: newMessage.trim() })
+                body: JSON.stringify({ message: newMessage.trim(), replyToId: replyId })
             });
             if (!response.ok) throw new Error('Ошибка при отправке сообщения');
             const sentMessage = await response.json();
-            setMessages(prev => [...prev, sentMessage]);
+            setMessages(prev => prev.some(m => m.id === sentMessage.id) ? prev : [...prev, sentMessage]);
+            clearSentReply(replyId);
             setNewMessage('');
             setTimeout(scrollToBottom, 100);
         } catch (error) {
@@ -1183,9 +1197,10 @@ const GroupChats = () => {
                                 className="min-h-0 flex-1 overflow-y-auto bg-gray-50 p-2 overscroll-contain dark:bg-gray-900/50 sm:p-4"
                             >
                                 <div className="mx-auto w-full min-w-0 max-w-3xl space-y-4 overflow-x-hidden">
-                                    {messages.map((msg) => (
+                                    {messages.map((msg) => { const expression = isExpressionMessage(msg); return (
                                         <motion.div
                                             key={msg.id}
+                                            {...replyGestures(() => { if (!msg.is_deleted) setReplyTarget(msg); })}
                                             ref={(element) => {
                                                 messageRefs.current[msg.id] = element;
                                             }}
@@ -1195,7 +1210,7 @@ const GroupChats = () => {
                                             className={`flex rounded-xl transition-shadow ${msg.user_id === currentUser?.id ? 'justify-end' : 'justify-start'} ${highlightedMessageId === msg.id ? 'ring-2 ring-[#6E59A5] ring-offset-4 ring-offset-gray-50 dark:ring-offset-gray-900/50' : ''}`}
                                         >
                                             <div
-                                                className={`max-w-[88%] break-words rounded-lg p-3 sm:max-w-[80%] ${msg.user_id === currentUser?.id
+                                                className={`max-w-[88%] break-words rounded-lg p-3 sm:max-w-[80%] ${expression ? 'bg-transparent text-foreground shadow-none !p-1' : msg.user_id === currentUser?.id
                                                     ? 'bg-[#6E59A5] text-white rounded-tr-none'
                                                     : 'bg-white dark:bg-gray-800 text-gray-900 dark:text-white rounded-tl-none shadow-sm'
                                                     }`}
@@ -1213,15 +1228,16 @@ const GroupChats = () => {
                                                 )}
 
                                                 <>
-                                                    {msg.sticker_id ? <StickerBubble stickerId={Number(msg.sticker_id)} /> : null}
-                                                {msg.message && (!isVoiceMessage(msg) || revealedVoiceTextIds[msg.id]) && (
+                                                    {msg.reply_to_id ? <ReplyQuote message={messages.find(item => Number(item.id) === Number(msg.reply_to_id))} onJump={() => scrollToMessage(Number(msg.reply_to_id))} /> : null}
+                                                {msg.sticker_id && !msg.is_deleted ? <StickerBubble stickerId={Number(msg.sticker_id)} /> : null}
+                                                {(!msg.sticker_id || msg.is_deleted) && msg.message && (!isVoiceMessage(msg) || revealedVoiceTextIds[msg.id]) && (
                                                         <div className="space-y-1 text-sm">
-                                                            <div>{translatedMessages[msg.id] || msg.message}</div>
-                                                            {messageTranscriptions[msg.id] && (
+                                                            <ChatMessageText text={expression ? msg.message : translatedMessages[msg.id] || msg.message} largeEmoji={expression && !msg.sticker_id} />
+                                                            {!expression && messageTranscriptions[msg.id] && (
                                                                 <div className="text-xs opacity-80">Как читать: {messageTranscriptions[msg.id]}</div>
                                                             )}
-                                                            {translatedMessages[msg.id] && translatedMessages[msg.id] !== msg.message && (
-                                                                <div className="text-xs opacity-70">{msg.message}</div>
+                                                            {!expression && translatedMessages[msg.id] && translatedMessages[msg.id] !== msg.message && (
+                                                                <div className="text-xs opacity-70"><ChatMessageText text={msg.message} /></div>
                                                             )}
                                                         </div>
                                                     )}
@@ -1360,17 +1376,18 @@ const GroupChats = () => {
                                                 ) : null}
 
                                                 <div className="flex items-center justify-between mt-1">
-                                                    <span className={`text-xs ${msg.user_id === currentUser?.id ? 'text-white/70' : 'text-gray-500 dark:text-gray-400'}`}>
+                                                    <span className={`text-xs ${!expression && msg.user_id === currentUser?.id ? 'text-white/70' : 'text-gray-500 dark:text-gray-400'}`}>
                                                         {formatDate(msg.created_at)}
                                                     </span>
 
                                                     <div className="flex items-center gap-2 ml-2">
+                                                        {!msg.is_deleted && <ReplyAction onClick={() => setReplyTarget(msg)} />}
                                                         <button
                                                             onClick={(e) => {
                                                                 e.stopPropagation();
                                                                 handleTogglePinMessage(msg);
                                                             }}
-                                                            className={`text-xs ${msg.user_id === currentUser?.id ? 'text-white/70 hover:text-white' : 'text-gray-500 hover:text-gray-900 dark:text-gray-400 dark:hover:text-white'}`}
+                                                            className={`text-xs ${!expression && msg.user_id === currentUser?.id ? 'text-white/70 hover:text-white' : 'text-gray-500 hover:text-gray-900 dark:text-gray-400 dark:hover:text-white'}`}
                                                             title={isMessagePinned(msg) ? "Открепить" : "Закрепить"}
                                                         >
                                                             {isMessagePinned(msg) ? <PinOff className="w-3 h-3" /> : <Pin className="w-3 h-3" />}
@@ -1382,7 +1399,7 @@ const GroupChats = () => {
                                                                     setMessageToDelete(msg);
                                                                     setShowDeleteOptions(true);
                                                                 }}
-                                                                className={`text-xs ${msg.user_id === currentUser?.id ? 'text-white/70 hover:text-white' : 'text-gray-500 dark:text-gray-400'} hover:text-red-500`}
+                                                                className={`text-xs ${!expression && msg.user_id === currentUser?.id ? 'text-white/70 hover:text-white' : 'text-gray-500 dark:text-gray-400'} hover:text-red-500`}
                                                                 title="Удалить сообщение"
                                                             >
                                                                 <Trash2 className="w-3 h-3" />
@@ -1392,7 +1409,7 @@ const GroupChats = () => {
                                                 </div>
                                             </div>
                                         </motion.div>
-                                    ))}
+                                    ); })}
                                     <div ref={messagesEndRef} />
                                 </div>
                             </div>
@@ -1400,6 +1417,7 @@ const GroupChats = () => {
                             {/* Поле ввода сообщения */}
                             <div className="mobile-bottom-safe w-full min-w-0 max-w-full shrink-0 overflow-hidden border-t border-gray-200 bg-white px-2 pb-2 pt-2 dark:border-gray-700 dark:bg-gray-800 sm:p-4">
                                 <div className="mx-auto w-full min-w-0 max-w-3xl overflow-hidden">
+                                    {replyTarget && Number(replyTarget.group_chat_id) === Number(selectedChat?.id || chatId) && <ReplyComposer message={replyTarget} onCancel={() => setReplyTarget(null)} onJump={() => scrollToMessage(replyTarget.id)} />}
                                     <div className="flex min-w-0 items-end gap-1.5 sm:gap-2">
                                         <div className="flex items-center gap-1 relative">
                                             {/* SOCIALBIRD_CHAT_EXPRESSION_V1: portal-trigger */}

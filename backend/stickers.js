@@ -1,3 +1,5 @@
+const { validateChatReply } = require('./chat-replies.cjs');
+// GITUS_REPLY_V1
 const registerStickers = ({
     app,
     db,
@@ -196,13 +198,15 @@ const registerStickers = ({
             const sticker = await loadSticker(stickerId);
             if (!sticker) return res.status(404).json({ message: 'Стикер не найден' });
             const participantIds = await assertScopeAccess(scope, chatId, req.user.id);
+            const replyToId = await validateChatReply(db, scope, chatId, req.user.id, req.body?.replyToId);
+            if (replyToId === false) return res.status(400).json({ message: 'Исходное сообщение недоступно' });
 
             let message;
             if (scope === 'personal') {
                 const [result] = await db.query(
-                    `INSERT INTO messages (chat_id, user_id, message, sticker_id)
-                     VALUES (?, ?, '', ?)`,
-                    [chatId, req.user.id, stickerId]
+                    `INSERT INTO messages (chat_id, user_id, message, sticker_id, reply_to_id)
+                     VALUES (?, ?, '', ?, ?)`,
+                    [chatId, req.user.id, stickerId, replyToId]
                 );
                 const [rows] = await db.query(
                     `SELECT m.*, u.username
@@ -215,9 +219,9 @@ const registerStickers = ({
                 notifyClients({ type: 'NEW_MESSAGE', data: message });
             } else {
                 const [result] = await db.query(
-                    `INSERT INTO group_chat_messages (group_chat_id, user_id, message, sticker_id)
-                     VALUES (?, ?, '', ?)`,
-                    [chatId, req.user.id, stickerId]
+                    `INSERT INTO group_chat_messages (group_chat_id, user_id, message, sticker_id, reply_to_id)
+                     VALUES (?, ?, '', ?, ?)`,
+                    [chatId, req.user.id, stickerId, replyToId]
                 );
                 const [rows] = await db.query(
                     `SELECT gcm.*, u.username, u.avatar

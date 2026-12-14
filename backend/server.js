@@ -20,6 +20,8 @@ const { runSandboxedCompilerJob } = require('./compiler-client');
 const { registerOfflineCallQueue } = require('./offline-call-queue');
 const { registerPasswordRecoveryRoutes } = require('./password-recovery');
 const { registerStickers } = require('./stickers');
+// GITUS_REPLY_V1
+const { validateChatReply } = require('./chat-replies.cjs');
 
 const storage = multer.diskStorage({
     destination: (req, file, cb) => {
@@ -1807,14 +1809,16 @@ app.post('/messages', verifyToken, async (req, res) => {
         }
 
         // Сохраняем сообщение в базе данных
+        const replyToId = await validateChatReply(db, 'personal', chatId, userId, req.body?.replyToId);
+        if (replyToId === false) return res.status(400).json({ message: 'Исходное сообщение недоступно' });
         const [result] = await db.query(
-            `INSERT INTO messages (chat_id, user_id, message, media) VALUES (?, ?, ?, ?)`,
-            [chatId, userId, message, mediaUrl]
+            `INSERT INTO messages (chat_id, user_id, message, media, reply_to_id) VALUES (?, ?, ?, ?, ?)`,
+            [chatId, userId, message, mediaUrl, replyToId]
         );
 
         // Получаем данные о только что добавленном сообщении
         const [newMessage] = await db.query(
-            `SELECT m.id, m.chat_id, m.user_id, m.message, m.created_at, u.username
+            `SELECT m.id, m.chat_id, m.user_id, m.message, m.created_at, m.reply_to_id, u.username
             FROM messages m
             JOIN users u ON m.user_id = u.id
             WHERE m.id = ?`,
@@ -1975,9 +1979,11 @@ app.post('/messages/upload', verifyToken, uploadChatMedia, async (req, res) => {
         }
 
         // Добавляем информацию о файле в базу данных (сообщение может быть пустым)
+        const replyToId = await validateChatReply(db, 'personal', chatId, userId, req.body?.replyToId);
+        if (replyToId === false) return res.status(400).json({ message: 'Исходное сообщение недоступно' });
         const [result] = await db.query(
-            `INSERT INTO messages (chat_id, user_id, message, media, file_name, file_size) VALUES (?, ?, ?, ?, ?, ?)`,
-            [chatId, userId, '', mediaUrl, file.originalname, file.size]
+            `INSERT INTO messages (chat_id, user_id, message, media, file_name, file_size, reply_to_id) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+            [chatId, userId, '', mediaUrl, file.originalname, file.size, replyToId]
         );
 
         const [userRows] = await db.query('SELECT username FROM users WHERE id = ?', [userId]);
@@ -1986,6 +1992,7 @@ app.post('/messages/upload', verifyToken, uploadChatMedia, async (req, res) => {
 
         const newMessage = {
             id: result.insertId,
+            reply_to_id: replyToId,
             chat_id: chatId,
             user_id: userId,
             message: '',
@@ -2377,10 +2384,11 @@ app.post('/group-chats/:chatId/messages', verifyToken, async (req, res) => {
         }
 
         // Сохраняем сообщение
+        const replyToId = await validateChatReply(db, 'group', chatId, userId, req.body?.replyToId);
+        if (replyToId === false) return res.status(400).json({ message: 'Исходное сообщение недоступно' });
         const [result] = await db.query(
-            `INSERT INTO group_chat_messages (group_chat_id, user_id, message) 
-            VALUES (?, ?, ?)`,
-            [chatId, userId, message]
+            `INSERT INTO group_chat_messages (group_chat_id, user_id, message, reply_to_id) VALUES (?, ?, ?, ?)`,
+            [chatId, userId, message, replyToId]
         );
 
         // Получаем данные о сообщении
@@ -2619,11 +2627,11 @@ app.post('/group-chats/:chatId/upload', verifyToken, uploadChatMedia, async (req
         const mediaUrl = `/uploads/${path.basename(file.path)}`;
 
         // Добавляем информацию о файле в базу данных
+        const replyToId = await validateChatReply(db, 'group', chatId, userId, req.body?.replyToId);
+        if (replyToId === false) return res.status(400).json({ message: 'Исходное сообщение недоступно' });
         const [result] = await db.query(
-            `INSERT INTO group_chat_messages 
-            (group_chat_id, user_id, message, media, file_name, file_size) 
-            VALUES (?, ?, ?, ?, ?, ?)`,
-            [chatId, userId, messageText, mediaUrl, file.originalname, file.size]
+            `INSERT INTO group_chat_messages (group_chat_id, user_id, message, media, file_name, file_size, reply_to_id) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+            [chatId, userId, messageText, mediaUrl, file.originalname, file.size, replyToId]
         );
 
         const [userRows] = await db.query('SELECT username FROM users WHERE id = ?', [userId]);
@@ -2638,6 +2646,7 @@ app.post('/group-chats/:chatId/upload', verifyToken, uploadChatMedia, async (req
 
         const newMessage = {
             id: result.insertId,
+            reply_to_id: replyToId,
             group_chat_id: parseInt(chatId),
             user_id: userId,
             message: messageText,
