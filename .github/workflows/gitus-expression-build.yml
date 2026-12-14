@@ -1,0 +1,44 @@
+name: GITUS expression picker frontend verification
+on:
+  push:
+    branches: [GITUS]
+    paths:
+      - "src/components/ChatExpressionPicker.tsx"
+      - "src/components/StickerBubble.tsx"
+      - "src/lib/stickers.ts"
+      - "src/pages/AndroidApp.tsx"
+      - "deploy/update-gitus-expression-apk.sh"
+      - ".github/workflows/gitus-expression-build.yml"
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+      - name: Validate deployment syntax
+        run: bash -n deploy/update-gitus-expression-apk.sh
+      - name: Install dependencies
+        run: npm ci
+        env:
+          PUPPETEER_SKIP_DOWNLOAD: "true"
+      - name: Build frontend
+        run: npm run build
+        env:
+          VITE_API_URL: https://api.socialbird.ru
+      - name: Verify assets and separate test APK link
+        run: |
+          test -s dist/index.html
+          for name in bug code coffee hello love rocket sleep wow; do
+            test -s "dist/stickers/socialbird/bird-$name.svg"
+          done
+          grep -rlF '/downloads/SocialBIRD-Android-LiveKit-TEST.apk' dist/assets --include='*.js' >/dev/null
+          grep -rlF 'Поиск эмодзи' dist/assets --include='*.js' >/dev/null
+          grep -Fq 'releases/download/android-latest/SocialBIRD-Android.apk' src/pages/AndroidApp.tsx
+          git diff --check
