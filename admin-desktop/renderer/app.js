@@ -7,6 +7,8 @@ const state = {
   emailHint: '',
   admin: null,
   view: 'overview',
+  guestData: null,
+  guestInviteUrl: '',
   stats: null,
   users: [],
   posts: [],
@@ -136,6 +138,7 @@ async function refreshCurrent() {
   state.error = '';
   render();
   try {
+    if (state.view === 'guests') state.guestData = await api.getGuestInvites();
     if (state.view === 'overview') state.stats = await api.getStats();
     if (state.view === 'users') state.users = (await api.getUsers(state.query)).users || [];
     if (state.view === 'moderation') state.posts = await api.getPosts();
@@ -217,14 +220,14 @@ function renderAudit() {
 }
 
 function renderDashboard() {
-  const content = state.view === 'users'
+  const content = state.view === 'guests' ? window.SBGuestAdmin.render(state) : state.view === 'users'
     ? renderUsers()
     : state.view === 'moderation'
       ? renderModeration()
       : state.view === 'audit'
         ? renderAudit()
         : renderOverview();
-  const title = state.view === 'users'
+  const title = state.view === 'guests' ? 'Гостевой доступ' : state.view === 'users'
     ? 'Пользователи'
     : state.view === 'moderation'
       ? 'Модерация публикаций'
@@ -240,6 +243,7 @@ function renderDashboard() {
           <button data-view="overview" class="${state.view === 'overview' ? 'active' : ''}">Обзор</button>
           <button data-view="users" class="${state.view === 'users' ? 'active' : ''}">Пользователи</button>
           <button data-view="moderation" class="${state.view === 'moderation' ? 'active' : ''}">Модерация</button>
+          <button data-view="guests" class="${state.view === 'guests' ? 'active' : ''}">Гостевой доступ</button>
           <button data-view="audit" class="${state.view === 'audit' ? 'active' : ''}">Журнал действий</button>
         </div>
         <div class="sidebar-footer"><button id="open-site" class="ghost">Открыть SocialBIRD</button><button id="logout" class="ghost">Выйти</button></div>
@@ -252,19 +256,23 @@ function renderDashboard() {
     </div>`;
 
   document.querySelectorAll('[data-view]').forEach((button) => button.addEventListener('click', () => {
+    if(state.busy)return;
+    state.guestInviteUrl='';
     state.view = button.dataset.view;
     state.error = '';
     state.notice = '';
+    if(state.view==='guests'){void refreshCurrent();return;}
     render();
   }));
   document.getElementById('refresh').addEventListener('click', refreshCurrent);
   document.getElementById('open-site').addEventListener('click', () => api.openSite());
   document.getElementById('logout').addEventListener('click', async () => {
     await api.logout();
-    Object.assign(state, { stage: 'login', challengeId: '', emailHint: '', admin: null, stats: null, users: [], posts: [], audit: [], error: '', notice: '' });
+    Object.assign(state, { stage: 'login', challengeId: '', emailHint: '', admin: null, stats: null, users: [], posts: [], audit: [], guestData:null, guestInviteUrl:'', error: '', notice: '' });
     render();
   });
 
+  if (state.view === 'guests') window.SBGuestAdmin.bind(state,api,render);
   if (state.view === 'users') bindUserActions();
   if (state.view === 'moderation') bindModerationActions();
 }
