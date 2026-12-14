@@ -34,18 +34,20 @@ stage=$(mktemp -d /opt/socialbird/.update-chat-reply.XXXXXXXX)
 backup=$(mktemp -d /var/backups/socialbird-chat-reply.XXXXXXXX)
 chmod 700 "$backup"
 front=(src/pages/Chats.tsx src/pages/GroupChats.tsx src/lib/stickers.ts src/components/ChatReply.tsx src/components/ChatMessageText.tsx src/lib/chat-emoji.mjs src/lib/chat-text.mjs public/emoji-attribution.txt src/components/ChatComposerInput.tsx src/components/ChatReceipts.tsx src/components/ChatActions.tsx src/components/SocialDialogHost.tsx src/lib/chat-actions.ts src/lib/dialogs.ts src/components/StickerBubble.tsx src/App.tsx src/components/GroupOwnerTools.tsx src/components/StrictUserProfileRoute.tsx src/components/VideoArchive.tsx src/components/ChatFolderTabs.tsx src/components/CPartyLinkControls.tsx src/components/CPartyGuestSettings.tsx src/pages/CinemaPartyRoom.tsx src/pages/CinemaParty.tsx src/pages/PlatformGuest.tsx src/pages/ChatFolders.tsx src/pages/Blacklist.tsx src/pages/Forum.tsx)
-back=(backend/server.production.js backend/stickers.js backend/chat-replies.cjs backend/chat-actions.cjs)
+back=(backend/server.production.js backend/stickers.js backend/chat-replies.cjs backend/chat-actions.cjs backend/platform-guests.cjs backend/guest-history.cjs)
 if [[ -f backend/server.js ]];then back+=(backend/server.js);fi
 files=("${front[@]}" "${back[@]}")
 activated=0
 restarted=0
 emoji_activated=0
+admin_activated=0
 cleanup(){
  local rc=$?;trap - EXIT;set +e
  if ((rc!=0 && activated));then
   for f in "${files[@]}";do rm -f "$APP/$f";if [[ -f "$backup/$f" ]];then mkdir -p "$APP/$(dirname "$f")";cp -a "$backup/$f" "$APP/$f";fi;done
   if [[ -d "$backup/dist" ]];then rm -rf "$APP/dist";mv "$backup/dist" "$APP/dist";fi
   if ((emoji_activated));then rm -rf "$APP/public/emoji/twemoji";if [[ -d "$backup/twemoji" ]];then mkdir -p "$APP/public/emoji";mv "$backup/twemoji" "$APP/public/emoji/twemoji";fi;fi
+  if ((admin_activated));then rm -rf "$APP/public/admin-console";if [[ -d "$backup/admin-console" ]];then mv "$backup/admin-console" "$APP/public/admin-console";fi;fi
   if ((restarted));then pm restart socialbird-api;fi
   echo "Rolled back: $backup" >&2
  fi
@@ -57,13 +59,14 @@ rsync -a --exclude /backend/ --exclude /node_modules/ --exclude /dist/ --exclude
 mkdir -p "$stage/backend" "$stage/deploy"
 ln -s "$APP/node_modules" "$stage/node_modules"
 for f in "${files[@]}";do if [[ -f "$APP/$f" ]];then mkdir -p "$backup/$(dirname "$f")" "$stage/$(dirname "$f")";cp -a "$APP/$f" "$backup/$f";cp -a "$APP/$f" "$stage/$f";fi;done
-new=(src/components/ChatReply.tsx src/components/ChatMessageText.tsx src/lib/chat-emoji.mjs src/lib/chat-text.mjs backend/chat-replies.cjs public/emoji-attribution.txt deploy/apply-gitus-chat-reply.mjs deploy/test-gitus-chat-reply.mjs deploy/install-chat-emoji-assets.sh deploy/apply-gitus-chat-layout.mjs deploy/apply-gitus-chat-receipts.mjs deploy/apply-gitus-chat-actions-ui.mjs src/components/ChatComposerInput.tsx src/components/ChatReceipts.tsx src/components/ChatActions.tsx src/components/SocialDialogHost.tsx src/lib/chat-actions.ts src/lib/dialogs.ts backend/chat-actions.cjs deploy/apply-gitus-chat-dialog-host.mjs deploy/test-gitus-chat-actions.cjs deploy/apply-gitus-social-dialogs.mjs)
+new=(src/components/ChatReply.tsx src/components/ChatMessageText.tsx src/lib/chat-emoji.mjs src/lib/chat-text.mjs backend/chat-replies.cjs public/emoji-attribution.txt deploy/apply-gitus-chat-reply.mjs deploy/test-gitus-chat-reply.mjs deploy/install-chat-emoji-assets.sh deploy/apply-gitus-chat-layout.mjs deploy/apply-gitus-chat-receipts.mjs deploy/apply-gitus-chat-actions-ui.mjs src/components/ChatComposerInput.tsx src/components/ChatReceipts.tsx src/components/ChatActions.tsx src/components/SocialDialogHost.tsx src/lib/chat-actions.ts src/lib/dialogs.ts backend/chat-actions.cjs deploy/apply-gitus-chat-dialog-host.mjs deploy/test-gitus-chat-actions.cjs deploy/apply-gitus-social-dialogs.mjs backend/guest-history.cjs deploy/apply-gitus-guest-history.mjs deploy/test-gitus-guest-history.cjs)
 for f in "${new[@]}";do mkdir -p "$stage/$(dirname "$f")";run git show "$ref:$f" > "$stage/$f";done
+run git archive "$ref" admin-desktop deploy/build-gitus-admin-console.mjs deploy/apply-cinema-format-normalization-v1.mjs deploy/apply-cinema-existing-normalize-v1.mjs deploy/apply-cinema-desktop-format-v1.mjs | tar -xf - -C "$stage"
 chown -R "$APP_USER:$APP_USER" "$stage";chmod 755 "$stage"
 echo "[2/5] Apply patch and build frontend"
-run bash -c 'set -e;cd "$1";node deploy/apply-gitus-chat-reply.mjs;node deploy/apply-gitus-chat-layout.mjs;node deploy/apply-gitus-chat-receipts.mjs;node deploy/apply-gitus-chat-actions-ui.mjs;node deploy/apply-gitus-chat-dialog-host.mjs;node deploy/apply-gitus-social-dialogs.mjs;node deploy/test-gitus-chat-reply.mjs;node deploy/test-gitus-chat-actions.cjs;bash deploy/install-chat-emoji-assets.sh; npm run build' _ "$stage"
+run bash -c 'set -e;cd "$1";node deploy/apply-gitus-chat-reply.mjs;node deploy/apply-gitus-chat-layout.mjs;node deploy/apply-gitus-chat-receipts.mjs;node deploy/apply-gitus-chat-actions-ui.mjs;node deploy/apply-gitus-chat-dialog-host.mjs;node deploy/apply-gitus-social-dialogs.mjs;node deploy/apply-gitus-guest-history.mjs;node deploy/test-gitus-guest-history.cjs;node deploy/apply-cinema-desktop-format-v1.mjs;node deploy/build-gitus-admin-console.mjs;node deploy/test-gitus-chat-reply.mjs;node deploy/test-gitus-chat-actions.cjs;bash deploy/install-chat-emoji-assets.sh; npm run build' _ "$stage"
 for f in "${back[@]}";do node --check "$stage/$f";done
-test -s "$stage/dist/index.html";test -s "$stage/dist/emoji/twemoji/1f602.svg"
+test -s "$stage/dist/admin-console/dialogs.js";test -s "$stage/dist/admin-console/guests.js";grep -Fq "getGuestHistory" "$stage/dist/admin-console/guests.js";test -s "$stage/dist/index.html";test -s "$stage/dist/emoji/twemoji/1f602.svg"
 # Preserve previously deployed APK and older hashed assets.
 if [[ -d "$APP/dist/assets" ]];then cp -an "$APP/dist/assets/." "$stage/dist/assets/";fi
 if [[ -d "$APP/dist/downloads" ]];then mkdir -p "$stage/dist/downloads";cp -an "$APP/dist/downloads/." "$stage/dist/downloads/";fi
@@ -83,13 +86,16 @@ install -d -o "$APP_USER" -g "$APP_USER" -m 755 "$APP/public/emoji"
 if [[ -d "$APP/public/emoji/twemoji" ]];then mv "$APP/public/emoji/twemoji" "$backup/twemoji";fi
 emoji_activated=1
 mv "$stage/public/emoji/twemoji" "$APP/public/emoji/twemoji"
+if [[ -d "$APP/public/admin-console" ]];then mv "$APP/public/admin-console" "$backup/admin-console";fi
+admin_activated=1
+mv "$stage/public/admin-console" "$APP/public/admin-console"
 restarted=1
 pm restart socialbird-api
 ready=0
 for attempt in {1..30};do if curl -fsS --max-time 3 http://127.0.0.1:5000/native-push/status >/dev/null 2>&1;then ready=1;break;fi;sleep 1;done
 [[ "$ready" == 1 ]]
 # Check the existing auth boundary before serving new UI.
-for route in /messages/1 /group-chats/1/messages;do code=$(curl -sS --max-time 10 -o /dev/null -w '%{http_code}' "http://127.0.0.1:5000$route");[[ "$code" == 401 || "$code" == 403 ]];done
+for route in /messages/1 /group-chats/1/messages /admin/desktop/guest-history;do code=$(curl -sS --max-time 10 -o /dev/null -w '%{http_code}' "http://127.0.0.1:5000$route");[[ "$code" == 401 || "$code" == 403 ]];done
 mv "$APP/dist" "$backup/dist"
 mv "$stage/dist" "$APP/dist"
 echo "[5/5] Verify website and emoji static asset"

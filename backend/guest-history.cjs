@@ -19,7 +19,9 @@ const createGuestHistory=({app,db,admin,wrap,transporter})=>{
    const [rows]=await db.query('SHOW COLUMNS FROM '+table+' LIKE ?',[col]);
    if(!rows.length)try{await db.query('ALTER TABLE '+table+' ADD COLUMN '+col+' '+def);}catch(e){if(e.code!=='ER_DUP_FIELDNAME')throw e;}
   }
-  await db.query("CREATE TABLE IF NOT EXISTS sb_guest_history_archives (id CHAR(36) PRIMARY KEY,guest_id BIGINT UNSIGNED NOT NULL,nickname VARCHAR(100) NOT NULL,body MEDIUMTEXT NOT NULL,signature CHAR(64) NOT NULL,dialog_count INT NOT NULL,message_count INT NOT NULL,created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,INDEX(guest_id,created_at)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+  await db.query("CREATE TABLE IF NOT EXISTS sb_guest_history_archives (id CHAR(36) PRIMARY KEY,guest_id BIGINT UNSIGNED NOT NULL,nickname VARCHAR(100) NOT NULL,body MEDIUMTEXT NOT NULL,signature CHAR(64) NOT NULL,dialog_count INT NOT NULL,message_count INT NOT NULL,finalized BOOLEAN NOT NULL DEFAULT FALSE,created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,INDEX(guest_id,created_at)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+  const [finalizedColumns]=await db.query("SHOW COLUMNS FROM sb_guest_history_archives LIKE 'finalized'");
+  if(!finalizedColumns.length)await db.query("ALTER TABLE sb_guest_history_archives ADD COLUMN finalized BOOLEAN NOT NULL DEFAULT FALSE");
   await db.query("CREATE TABLE IF NOT EXISTS sb_guest_history_targets (guest_id BIGINT UNSIGNED PRIMARY KEY,target_id BIGINT UNSIGNED NOT NULL,admin_id BIGINT UNSIGNED NOT NULL,reason VARCHAR(500) NOT NULL,created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
   await db.query("CREATE TABLE IF NOT EXISTS sb_guest_history_mapping (guest_id BIGINT UNSIGNED NOT NULL,scope VARCHAR(8) NOT NULL,source_chat BIGINT UNSIGNED NOT NULL,source_message BIGINT UNSIGNED NOT NULL,target_chat BIGINT UNSIGNED NOT NULL,target_message BIGINT UNSIGNED NOT NULL,PRIMARY KEY(guest_id,scope,source_chat,source_message)) ENGINE=InnoDB");
   await db.query("CREATE TABLE IF NOT EXISTS sb_guest_history_consent (id CHAR(36) PRIMARY KEY,admin_id BIGINT UNSIGNED NOT NULL,guest_id BIGINT UNSIGNED NOT NULL,target_id BIGINT UNSIGNED NOT NULL,signature CHAR(64) NOT NULL,code_hash CHAR(64) NOT NULL,expires BIGINT UNSIGNED NOT NULL,attempts INT NOT NULL DEFAULT 0,created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,KEY(target_id,created_at)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
@@ -51,7 +53,7 @@ const createGuestHistory=({app,db,admin,wrap,transporter})=>{
    const payload={version:1,guestId:guest,nickname:g.nickname,createdAt:new Date().toISOString(),dialogs,limitations:['Вложения сохраняются как ссылки на существующие файлы','В группах переносятся сообщения гостя; постоянный аккаунт должен уже быть участником','Диалоги с ранее очищенной целевой историей требуют ручной проверки']};
    const envelope=pack(payload);unpack(envelope);
    const archiveId=crypto.randomUUID();
-   await conn.query('INSERT INTO sb_guest_history_archives(id,guest_id,nickname,body,signature,dialog_count,message_count) VALUES(?,?,?,?,?,?,?)',[archiveId,guest,g.nickname,envelope.body,envelope.signature,dialogs.length,total]);
+   await conn.query('INSERT INTO sb_guest_history_archives(id,guest_id,nickname,body,signature,dialog_count,message_count,finalized) VALUES(?,?,?,?,?,?,?,?)',[archiveId,guest,g.nickname,envelope.body,envelope.signature,dialogs.length,total,Boolean(ended(g))]);
    await audit(conn,actor,guest,null,'archive',{archiveId,messages:total});await conn.commit();return {id:archiveId,guestId:guest,dialogs:dialogs.length,messages:total};
   }catch(e){await conn.rollback();throw e;}finally{conn.release();}
  };
@@ -84,10 +86,12 @@ const createGuestHistory=({app,db,admin,wrap,transporter})=>{
     const peer=id(d.peerId);
     if(peer===target){dialogs.push({...step,skip:'Диалог с самим собой'});continue;}
     const [[u]]=await conn.query('SELECT username FROM users WHERE id=?',[peer]);if(!u){dialogs.push({...step,skip:'Собеседник удалён'});continue;}
+    const [sourceClear]=await conn.query('SELECT cleared_at FROM chat_clears WHERE chat_id=? AND user_id=?',[source,peer]);
+    if(sourceClear.some(c=>d.messages.some(m=>new Date(m.created_at)<=new Date(c.cleared_at)))){dialogs.push({...step,skip:'Собеседник ранее очистил часть исходной истории'});continue;}
     const [existing]=await conn.query('SELECT id FROM chats WHERE (user_id_1=? AND user_id_2=?) OR (user_id_1=? AND user_id_2=?) ORDER BY id',[target,peer,peer,target]);
     if(existing.length>1){dialogs.push({...step,skip:'Несколько существующих диалогов — требуется ручная проверка'});continue;}dst=existing[0]?.id||null;
    }
-   if(dst){const clearTable=scope==='group'?'group_chat_clears':'chat_clears',col=tableInfo(scope).col;const [[clear]]=await conn.query('SELECT cleared_at FROM '+clearTable+' WHERE '+col+'=? AND user_id=?',[dst,target]);if(clear&&d.messages.some(m=>new Date(m.created_at)<=new Date(clear.cleared_at))){dialogs.push({...step,skip:'В целевом диалоге ранее очищена история'});continue;}}
+   if(dst){const clearTable=scope==='group'?'group_chat_clears':'chat_clears',col=tableInfo(scope).col;const [clears]=await conn.query('SELECT cleared_at FROM '+clearTable+' WHERE '+col+'=? AND user_id IN (?)',[dst,scope==='personal'?[target,Number(d.peerId)]:[target]]);if(clears.some(clear=>d.messages.some(m=>new Date(m.created_at)<=new Date(clear.cleared_at)))){dialogs.push({...step,skip:'В целевом диалоге ранее очищена история'});continue;}}
    count+=d.messages.length;dialogs.push({...step,destination:dst,merge:Boolean(dst)});
   }
   return {dialogs,count};
@@ -119,8 +123,10 @@ const createGuestHistory=({app,db,admin,wrap,transporter})=>{
   for(const [key,table,columns] of items){
    if(!await hasTable(conn,table))continue;
    const isPin=key==='pins',where=isPin?'message_id=?':'scope=? AND chat_id=? AND message_id=?',args=isPin?[old]:[d.scope,d.chatId,old];
-   const rows=live?(await conn.query('SELECT '+columns+' FROM '+table+' WHERE '+where,args))[0]:(d[key]||[]).filter(x=>Number(x.message_id)===old);
-   if(live)await conn.query('DELETE FROM '+table+' WHERE '+where,args);
+   const onlyGuest=live&&d.scope==='group';
+   const liveWhere=where+(onlyGuest?' AND user_id=?':'');const liveArgs=onlyGuest?[...args,guest]:args;
+   const rows=live?(await conn.query('SELECT '+columns+' FROM '+table+' WHERE '+liveWhere,liveArgs))[0]:(d[key]||[]).filter(x=>Number(x.message_id)===old);
+   if(live)await conn.query('DELETE FROM '+table+' WHERE '+liveWhere,liveArgs);
    for(const row of rows){
     const uid=remapUser(row.user_id,guest,target);
     // Do not attach stale or unauthorized participants' personal metadata.
@@ -177,7 +183,7 @@ const createGuestHistory=({app,db,admin,wrap,transporter})=>{
   }catch(e){if(transaction)await conn.rollback();throw e;}finally{try{if(locked)await conn.query('SELECT RELEASE_LOCK(?)',['sb_guest_history:'+guest]);}finally{conn.release();}}
  }));
  let scanning=false;
- const archiveExpired=async()=>{if(scanning)return;scanning=true;try{await ensure();const [rows]=await db.query('SELECT g.user_id FROM sb_guest_accounts g JOIN sb_guest_invites i ON i.id=g.invite_id WHERE g.converted=0 AND (g.revoked=1 OR g.expires<=UNIX_TIMESTAMP() OR i.revoked=1 OR i.expires<=UNIX_TIMESTAMP()) AND NOT EXISTS(SELECT 1 FROM sb_guest_history_archives a WHERE a.guest_id=g.user_id) AND NOT EXISTS(SELECT 1 FROM sb_guest_history_targets t WHERE t.guest_id=g.user_id) LIMIT 10');for(const row of rows)try{await snapshot(Number(row.user_id));}catch(e){console.warn('Guest history archive:',row.user_id,e.message);}}finally{scanning=false;}};
+ const archiveExpired=async()=>{if(scanning)return;scanning=true;try{await ensure();const [rows]=await db.query('SELECT g.user_id FROM sb_guest_accounts g JOIN sb_guest_invites i ON i.id=g.invite_id WHERE g.converted=0 AND (g.revoked=1 OR g.expires<=UNIX_TIMESTAMP() OR i.revoked=1 OR i.expires<=UNIX_TIMESTAMP()) AND NOT EXISTS(SELECT 1 FROM sb_guest_history_archives a WHERE a.guest_id=g.user_id AND a.finalized=1) AND NOT EXISTS(SELECT 1 FROM sb_guest_history_targets t WHERE t.guest_id=g.user_id) LIMIT 10');for(const row of rows)try{await snapshot(Number(row.user_id));}catch(e){console.warn('Guest history archive:',row.user_id,e.message);}}finally{scanning=false;}};
  const timer=setInterval(()=>void archiveExpired().catch(e=>console.warn('Guest archive scan:',e.message)),60000);timer.unref();
  return {archiveExpired};
 };

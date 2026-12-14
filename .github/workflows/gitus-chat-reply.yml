@@ -15,6 +15,10 @@ on:
       - "src/pages/**"
       - "src/components/**"
       - "backend/chat-*.cjs"
+      - "backend/guest-history.cjs"
+      - "backend/platform-guests.cjs"
+      - "deploy/*gitus-guest-history*"
+      - "admin-desktop/**"
       - "backend/server.js"
       - "deploy/*gitus-chat*"
       - "deploy/install-chat-emoji-assets.sh"
@@ -40,6 +44,13 @@ jobs:
           node --check backend/stickers.js
           node --check backend/chat-replies.cjs
           node --check backend/chat-actions.cjs
+          node --check backend/platform-guests.cjs
+          node --check backend/guest-history.cjs
+          node --check admin-desktop/main.cjs
+          node --check admin-desktop/preload.cjs
+          node --check admin-desktop/web/browser-bridge.js
+          node deploy/test-gitus-guest-history.cjs
+          node deploy/apply-gitus-guest-history.mjs
           node deploy/test-gitus-chat-reply.mjs
           node deploy/test-gitus-chat-actions.cjs
           node deploy/apply-gitus-chat-reply.mjs
@@ -50,6 +61,13 @@ jobs:
           node deploy/apply-gitus-social-dialogs.mjs
           for f in admin-desktop/renderer/*.js; do node --check "$f"; done
           git diff --exit-code
+      - name: Generate web administration panel
+        run: |
+          node deploy/apply-cinema-desktop-format-v1.mjs
+          node deploy/build-gitus-admin-console.mjs
+          for f in public/admin-console/*.js; do node --check "$f"; done
+          grep -Fq 'getGuestHistory' public/admin-console/guests.js
+          test -s public/admin-console/dialogs.js
       - name: Install local SVG emoji set
         run: bash deploy/install-chat-emoji-assets.sh
       - name: Install dependencies
@@ -63,6 +81,8 @@ jobs:
       - name: Verify output
         run: |
           test -s dist/index.html
+          test -s dist/admin-console/guests.js
+          test -s dist/admin-console/dialogs.js
           test -s dist/emoji/twemoji/1f602.svg
           test -s dist/emoji-attribution.txt
           grep -rlF '/emoji/twemoji/' dist/assets --include='*.js' >/dev/null
