@@ -1,3 +1,5 @@
+import {confirmDialog,promptDialog,alertDialog} from "@/lib/dialogs";
+// GITUS_SOCIAL_DIALOGS_V1
 // GITUS_COMMUNITY_UI_V1
 import React, { useState, useEffect } from 'react';
 import { Button } from "@/components/ui/button";
@@ -189,7 +191,7 @@ const Forum = () => {
 
     const handleDeleteQuestion = async (questionId: number) => {
         if (!token || !canDeleteQuestion()) return;
-        if (!window.confirm("Вы уверены, что хотите удалить этот вопрос?")) return;
+        if (!await confirmDialog("Вы уверены, что хотите удалить этот вопрос?")) return;
 
         try {
             const response = await fetch(`http://localhost:5000/forums/${questionId}`, {

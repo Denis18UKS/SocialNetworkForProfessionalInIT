@@ -1,3 +1,5 @@
+import {confirmDialog,promptDialog,alertDialog} from "@/lib/dialogs";
+// GITUS_SOCIAL_DIALOGS_V1
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { Ban, Search, UserRoundX } from "lucide-react";
@@ -58,7 +60,7 @@ const Blacklist = () => {
   }, []);
 
   const unblockUser = async (user: BlockedUser) => {
-    if (!window.confirm(`Разблокировать пользователя ${user.username}?`)) return;
+    if (!await confirmDialog(`Разблокировать пользователя ${user.username}?`)) return;
 
     const token = localStorage.getItem("token");
     if (!token) return;

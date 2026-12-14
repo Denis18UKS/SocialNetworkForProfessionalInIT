@@ -1,3 +1,5 @@
+import {confirmDialog,promptDialog,alertDialog} from "@/lib/dialogs";
+// GITUS_SOCIAL_DIALOGS_V1
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Check, Folder, FolderPlus, MoreVertical, Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -59,7 +61,7 @@ export const useChatFolders = (scope: ChatFolderScope) => {
 
   const createFolder = useCallback(async () => {
     if (!token) return null;
-    const name = window.prompt("Название новой папки чатов:")?.trim();
+    const name = (await promptDialog("Название новой папки чатов:"))?.trim();
     if (!name) return null;
     const response = await fetch(apiUrl("/chat-folders"), {
       method: "POST",
@@ -68,7 +70,7 @@ export const useChatFolders = (scope: ChatFolderScope) => {
     });
     const data = await response.json().catch(() => ({}));
     if (!response.ok) {
-      window.alert(data?.message || "Не удалось создать папку");
+      await alertDialog(data?.message || "Не удалось создать папку");
       return null;
     }
     await reload();

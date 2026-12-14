@@ -1,3 +1,5 @@
+import {confirmDialog,promptDialog,alertDialog} from "@/lib/dialogs";
+// GITUS_SOCIAL_DIALOGS_V1
 import { useState } from "react";
 import { Link2, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -35,7 +37,7 @@ export default function CPartyLinkControls({
       setUrl("");
       onChanged?.();
     } catch (error) {
-      window.alert(error instanceof Error ? error.message : "Не удалось применить ссылку");
+      await alertDialog(error instanceof Error ? error.message : "Не удалось применить ссылку");
     } finally {
       setBusy(false);
     }

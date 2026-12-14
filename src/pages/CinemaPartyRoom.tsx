@@ -1,3 +1,5 @@
+import {confirmDialog,promptDialog,alertDialog} from "@/lib/dialogs";
+// GITUS_SOCIAL_DIALOGS_V1
 import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { Copy, Maximize2, MessageCircle, Play, QrCode, Send, Square, Users, Volume2, VolumeX } from "lucide-react";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
@@ -358,7 +360,7 @@ const CinemaPartyRoom = () => {
   };
 
   const endRoom = async () => {
-    if (!room?.is_owner || !window.confirm("Завершить сеанс C-Party для всех?")) return;
+    if (!room?.is_owner || !await confirmDialog("Завершить сеанс C-Party для всех?")) return;
     const response = await fetch(`${api}/cinema/rooms/${roomId}`, { method: "DELETE", headers });
     if (response.ok) navigate("/c-party");
   };

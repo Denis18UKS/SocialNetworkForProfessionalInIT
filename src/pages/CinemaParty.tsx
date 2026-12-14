@@ -1,3 +1,5 @@
+import {confirmDialog,promptDialog,alertDialog} from "@/lib/dialogs";
+// GITUS_SOCIAL_DIALOGS_V1
 import { ChangeEvent, useEffect, useMemo, useState } from "react";
 import { Clapperboard, Film, LockKeyhole, Play, Plus, Search, Upload, Users } from "lucide-react";
 import { useNavigate } from "react-router-dom";
@@ -95,7 +97,7 @@ const CinemaParty = () => {
       const result = await uploadCinemaVideo({ file, onProgress: setUploadProgress });
       setMediaUrl(result.mediaUrl);
     } catch (error) {
-      window.alert(error instanceof Error ? error.message : "Не удалось загрузить видео");
+      await alertDialog(error instanceof Error ? error.message : "Не удалось загрузить видео");
       setUploadProgress(0);
     } finally {
       setBusy(false);
@@ -103,9 +105,9 @@ const CinemaParty = () => {
   };
 
   const createRoom = async () => {
-    if (!roomName.trim()) return window.alert("Введите название комнаты");
-    if (sourceType === "library" && !titleId) return window.alert("Выберите фильм или сериал из библиотеки");
-    if (sourceType === "upload" && !mediaUrl) return window.alert("Сначала загрузите видео");
+    if (!roomName.trim()) return await alertDialog("Введите название комнаты");
+    if (sourceType === "library" && !titleId) return await alertDialog("Выберите фильм или сериал из библиотеки");
+    if (sourceType === "upload" && !mediaUrl) return await alertDialog("Сначала загрузите видео");
     setBusy(true);
     try {
       const response = await fetch(`${api}/cinema/rooms`, {
@@ -118,7 +120,7 @@ const CinemaParty = () => {
       window.dispatchEvent(new CustomEvent("itbird-cinema-room-changed", { detail: { roomId: data.id, visibility } }));
       navigate(`/c-party/room/${data.id}?invite=${data.inviteToken}`);
     } catch (error) {
-      window.alert(error instanceof Error ? error.message : "Не удалось создать комнату");
+      await alertDialog(error instanceof Error ? error.message : "Не удалось создать комнату");
     } finally {
       setBusy(false);
     }

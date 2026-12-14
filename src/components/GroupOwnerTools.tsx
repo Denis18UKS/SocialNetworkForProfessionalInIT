@@ -1,3 +1,5 @@
+import {confirmDialog,promptDialog,alertDialog} from "@/lib/dialogs";
+// GITUS_SOCIAL_DIALOGS_V1
 import { Eraser } from "lucide-react";
 import { Button } from "@/components/ui/button";
 
@@ -12,14 +14,14 @@ const GroupOwnerTools = ({ groupId, creatorId, currentUserId, onCleared }: Props
   if (!currentUserId || Number(creatorId) !== Number(currentUserId)) return null;
 
   const clearForEveryone = async () => {
-    if (!window.confirm("Очистить всю историю этого группового чата у всех участников? Это действие нельзя отменить.")) return;
+    if (!await confirmDialog("Очистить всю историю этого группового чата у всех участников? Это действие нельзя отменить.")) return;
     const token = localStorage.getItem("token");
     const response = await fetch(`http://localhost:5000/group-chats/${groupId}/messages/all-v2`, {
       method: "DELETE",
       headers: { Authorization: `Bearer ${token}` },
     });
     const data = await response.json().catch(() => ({}));
-    if (!response.ok) return window.alert(data?.message || "Не удалось очистить групповой чат");
+    if (!response.ok) return await alertDialog(data?.message || "Не удалось очистить групповой чат");
     onCleared?.();
     window.dispatchEvent(new CustomEvent("socialbird-group-chat-cleared", { detail: { groupId } }));
   };

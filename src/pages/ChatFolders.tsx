@@ -1,3 +1,5 @@
+import {confirmDialog,promptDialog,alertDialog} from "@/lib/dialogs";
+// GITUS_SOCIAL_DIALOGS_V1
 import { useEffect, useMemo, useState } from "react";
 import { Folder, FolderPlus, MessageCircle, MessagesSquare, Plus, Trash2, X } from "lucide-react";
 import { useNavigate } from "react-router-dom";
@@ -46,7 +48,7 @@ const ChatFolders = () => {
   const selectedSet = useMemo(() => new Set(selectedItems.map((item) => `${item.scope_name}:${item.target_id}`)), [selectedItems]);
 
   const createFolder = async () => {
-    const name = window.prompt("Название новой папки чатов:");
+    const name = await promptDialog("Название новой папки чатов:");
     if (!name?.trim()) return;
     const response = await fetch("http://localhost:5000/chat-folders", {
       method: "POST",
@@ -54,21 +56,21 @@ const ChatFolders = () => {
       body: JSON.stringify({ name: name.trim() }),
     });
     const data = await response.json().catch(() => ({}));
-    if (!response.ok) return window.alert(data?.message || "Не удалось создать папку");
+    if (!response.ok) return await alertDialog(data?.message || "Не удалось создать папку");
     await reload();
     setActiveFolder(Number(data.id));
   };
 
   const deleteFolder = async (id: number) => {
-    if (!window.confirm("Удалить папку? Сами чаты и сообщения не удаляются.")) return;
+    if (!await confirmDialog("Удалить папку? Сами чаты и сообщения не удаляются.")) return;
     const response = await fetch(`http://localhost:5000/chat-folders/${id}`, { method: "DELETE", headers });
-    if (!response.ok) return window.alert("Не удалось удалить папку");
+    if (!response.ok) return await alertDialog("Не удалось удалить папку");
     if (activeFolder === id) setActiveFolder("all");
     await reload();
   };
 
   const toggleItem = async (scope: "personal" | "group", targetId: number) => {
-    if (activeFolder === "all") return window.alert("Сначала выберите пользовательскую папку.");
+    if (activeFolder === "all") return await alertDialog("Сначала выберите пользовательскую папку.");
     const key = `${scope}:${targetId}`;
     const present = selectedSet.has(key);
     const url = present
@@ -79,7 +81,7 @@ const ChatFolders = () => {
       headers: present ? headers : { ...headers, "Content-Type": "application/json" },
       body: present ? undefined : JSON.stringify({ scope, targetId }),
     });
-    if (!response.ok) return window.alert("Не удалось изменить папку");
+    if (!response.ok) return await alertDialog("Не удалось изменить папку");
     await reload();
   };
 

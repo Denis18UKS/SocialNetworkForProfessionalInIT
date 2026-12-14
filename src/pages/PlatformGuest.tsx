@@ -1,3 +1,5 @@
+import {confirmDialog,promptDialog,alertDialog} from "@/lib/dialogs";
+// GITUS_SOCIAL_DIALOGS_V1
 // GITUS_GUEST_PROFILE_FIX_V2
 import { useEffect, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
@@ -86,6 +88,6 @@ export function PlatformGuestAccount(){
   <form className="space-y-3" onSubmit={e=>{e.preventDefault();void submit();}}>
    {challenge?<><label htmlFor="guest-code">Код из письма</label><Input id="guest-code" inputMode="numeric" autoComplete="one-time-code" value={code} onChange={e=>setCode(e.target.value.replace(/\D/g,"").slice(0,6))} required pattern="[0-9]{6}"/><Button type="submit" disabled={busy||code.length!==6}>Подтвердить аккаунт</Button><Button type="button" variant="ghost" onClick={()=>{setChallenge("");setCode("");}}>Изменить данные</Button></>:<><label htmlFor="upgrade-name">Имя пользователя</label><Input id="upgrade-name" value={username} onChange={e=>setUsername(e.target.value)} minLength={2} maxLength={64} required/><label htmlFor="upgrade-email">Электронная почта</label><Input id="upgrade-email" type="email" value={email} onChange={e=>setEmail(e.target.value)} required/><label htmlFor="upgrade-password">Пароль</label><Input id="upgrade-password" type="password" autoComplete="new-password" value={password} onChange={e=>setPassword(e.target.value)} minLength={8} maxLength={72} required/><Button type="submit" disabled={busy}>Получить код подтверждения</Button></>}
   </form>
-  <Button variant="outline" onClick={()=>{if(window.confirm("Завершить гостевую сессию? Повторный вход потребует нового приглашения.")){logout();window.location.replace("/login");}}}>Завершить гостевую сессию</Button>
+  <Button variant="outline" onClick={async()=>{if(await confirmDialog("Завершить гостевую сессию? Повторный вход потребует нового приглашения.")){logout();window.location.replace("/login");}}}>Завершить гостевую сессию</Button>
  </CardContent></Card>;
 }

@@ -1,3 +1,5 @@
+import {confirmDialog,promptDialog,alertDialog} from "@/lib/dialogs";
+// GITUS_SOCIAL_DIALOGS_V1
 import { useEffect, useState } from "react";
 import { useParams } from "react-router-dom";
 import { UserMinus } from "lucide-react";
@@ -49,7 +51,7 @@ const StrictUserProfileRoute = () => {
   }, [username, token]);
 
   const removeFriend = async () => {
-    if (!privacy.userId || !window.confirm("Удалить этого пользователя из друзей?")) return;
+    if (!privacy.userId || !await confirmDialog("Удалить этого пользователя из друзей?")) return;
     setRemoving(true);
     try {
       const response = await fetch(`http://localhost:5000/friends/${privacy.userId}/v2`, {
@@ -60,7 +62,7 @@ const StrictUserProfileRoute = () => {
       if (!response.ok) throw new Error(data?.message || "Не удалось удалить из друзей");
       setIsFriend(false);
     } catch (error) {
-      window.alert(error instanceof Error ? error.message : "Не удалось удалить из друзей");
+      await alertDialog(error instanceof Error ? error.message : "Не удалось удалить из друзей");
     } finally {
       setRemoving(false);
     }
