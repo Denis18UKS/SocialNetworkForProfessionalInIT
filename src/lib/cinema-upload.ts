@@ -1,88 +1,51 @@
-type UploadResult = {
-  mediaUrl: string;
-  fileName: string;
-  fileSize: number;
-  mimeType: string;
-  recompressed: boolean;
-};
-
-type UploadOptions = {
-  file: File;
-  onProgress?: (percent: number) => void;
-};
-
-const api = "http://localhost:5000";
-const MAX_PARALLEL_CHUNKS = 4;
-const CHUNK_RETRIES = 3;
-
-const sleep = (ms: number) => new Promise((resolve) => window.setTimeout(resolve, ms));
-
-export const uploadCinemaVideo = async ({ file, onProgress }: UploadOptions): Promise<UploadResult> => {
-  const token = localStorage.getItem("token");
-  if (!token) throw new Error("Требуется авторизация");
-
-  const init = await fetch(`${api}/cinema/uploads`, {
-    method: "POST",
-    headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
-    body: JSON.stringify({ fileName: file.name, fileSize: file.size, mimeType: file.type || "application/octet-stream" }),
-  });
-  const session = await init.json().catch(() => ({}));
-  if (!init.ok) throw new Error(session?.message || "Не удалось начать загрузку");
-
-  const chunkSize = Number(session.chunkSize);
-  const totalChunks = Number(session.totalChunks);
-  if (!Number.isFinite(chunkSize) || chunkSize <= 0 || !Number.isInteger(totalChunks) || totalChunks <= 0) {
-    throw new Error("Сервер вернул некорректные параметры загрузки");
+// GITUS_CPARTY_S3_V2: custom room video, separate from the VideoArchive upload queue.
+import { apiUrl } from "@/lib/settings";
+type Result={mediaUrl:string;fileName:string;fileSize:number;mimeType:string;recompressed:boolean;storage:string};
+type Session={uploadId:string;chunkSize:number;totalChunks:number;fileSize?:number;receivedChunks?:number[];direct?:boolean;result?:Result};
+type Options={file:File;onProgress?:(percent:number)=>void;onTransfer?:(bytes:number,speed:number,eta:number)=>void};
+const root="/cinema/cparty/uploads";
+const wait=(ms:number)=>new Promise(resolve=>setTimeout(resolve,ms));
+export const uploadCinemaVideo=async({file,onProgress,onTransfer}:Options):Promise<Result>=>{
+ const token=localStorage.getItem("token");if(!token)throw Error("Требуется авторизация");
+ const headers={Authorization:"Bearer "+token};
+ const signature=await crypto.subtle.digest("SHA-256",await new Blob([token.split(".")[1]||"",file.name,String(file.size),String(file.lastModified),file.slice(0,65536),file.slice(Math.max(0,Math.floor(file.size/2)-32768),Math.floor(file.size/2)+32768),file.slice(Math.max(0,file.size-65536))]).arrayBuffer());
+ const key="sb:cp:s3:"+Array.from(new Uint8Array(signature),v=>v.toString(16).padStart(2,"0")).join("");
+ const get=async<T>(path:string,init:RequestInit={}):Promise<T>=>{
+  if(localStorage.getItem("token")!==token)throw Error("Сессия входа изменилась.");
+  const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),600000);
+  try{const r=await fetch(apiUrl(path),{...init,headers:{...headers,...(init.headers||{})},signal:controller.signal,cache:"no-store"});
+   const data=await r.json().catch(()=>({}));if(!r.ok)throw Object.assign(Error(data.message||"HTTP "+r.status),{status:r.status});return data as T;
+  }finally{clearTimeout(timer);}
+ };
+ let session:Session|undefined;
+ let saved:string|null=null;try{saved=localStorage.getItem(key);}catch{}
+ if(saved){try{session=await get<Session>(root+"/"+encodeURIComponent(saved));if(session.result)return session.result;if(Number(session.fileSize)!==file.size)session=undefined;}catch(e){if((e as {status?:number}).status!==404)throw e;}}
+ if(!session){session=await get<Session>(root,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({fileName:file.name,fileSize:file.size,mimeType:file.type||"application/octet-stream"})});try{localStorage.setItem(key,session.uploadId);}catch{}}
+ const {uploadId,chunkSize,totalChunks}=session;
+ if(!Number.isSafeInteger(chunkSize)||chunkSize<=0||totalChunks!==Math.ceil(file.size/chunkSize))throw Error("Некорректная сессия загрузки.");
+ const received=new Set((session.receivedChunks||[]).filter(i=>Number.isSafeInteger(i)&&i>=0&&i<totalChunks)),size=(i:number)=>Math.min(chunkSize,file.size-i*chunkSize);
+ const base=root+"/"+encodeURIComponent(uploadId);let done=[...received].reduce((n,i)=>n+size(i),0),next=0,stopped=false,direct=Boolean(session.direct);
+ const initial=done,start=performance.now();
+ const report=()=>{const speed=(done-initial)/Math.max(1,(performance.now()-start)/1000);onProgress?.(Math.min(98,Math.round(done/file.size*98)));onTransfer?.(done,speed,speed>0?(file.size-done)/speed:0);};report();
+ async function put(i:number){
+  const body=file.slice(i*chunkSize,(i+1)*chunkSize);
+  if(direct){
+   const signed=await get<{direct:boolean;url?:string}>(base+"/parts/"+i+"/url");
+   if(signed.direct&&signed.url&&new URL(signed.url).protocol==="https:"){
+    const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),600000);
+    try{const r=await fetch(signed.url,{method:"PUT",body,credentials:"omit",referrerPolicy:"no-referrer",redirect:"error",signal:controller.signal});if(r.ok)return;}catch{}finally{clearTimeout(timer);}
+   }
+   direct=false;
   }
-
-  let nextIndex = 0;
-  let completedBytes = 0;
-
-  const uploadChunk = async (index: number) => {
-    const start = index * chunkSize;
-    const end = Math.min(file.size, start + chunkSize);
-    const chunk = file.slice(start, end);
-    let lastError: Error | null = null;
-
-    for (let attempt = 1; attempt <= CHUNK_RETRIES; attempt += 1) {
-      try {
-        const response = await fetch(`${api}/cinema/uploads/${session.uploadId}/chunks/${index}`, {
-          method: "PUT",
-          headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/octet-stream" },
-          body: chunk,
-        });
-        const data = await response.json().catch(() => ({}));
-        if (!response.ok) throw new Error(data?.message || `Не удалось загрузить часть ${index + 1}`);
-        completedBytes += end - start;
-        onProgress?.(Math.min(95, Math.max(1, Math.round((completedBytes / file.size) * 95))));
-        return;
-      } catch (error) {
-        lastError = error instanceof Error ? error : new Error(`Не удалось загрузить часть ${index + 1}`);
-        if (attempt < CHUNK_RETRIES) await sleep(350 * attempt);
-      }
-    }
-
-    throw lastError || new Error(`Не удалось загрузить часть ${index + 1}`);
-  };
-
-  const worker = async () => {
-    while (true) {
-      const index = nextIndex;
-      nextIndex += 1;
-      if (index >= totalChunks) return;
-      await uploadChunk(index);
-    }
-  };
-
-  const concurrency = Math.max(1, Math.min(MAX_PARALLEL_CHUNKS, totalChunks));
-  await Promise.all(Array.from({ length: concurrency }, () => worker()));
-
-  const complete = await fetch(`${api}/cinema/uploads/${session.uploadId}/complete`, {
-    method: "POST",
-    headers: { Authorization: `Bearer ${token}` },
-  });
-  const result = await complete.json().catch(() => ({}));
-  if (!complete.ok) throw new Error(result?.message || "Не удалось завершить загрузку");
-  onProgress?.(100);
-  return result as UploadResult;
+  // CORS or presigner unavailable: bounded memory transfer to the SAME S3 multipart upload, never disk.
+  await get(base+"/chunks/"+i,{method:"PUT",headers:{"Content-Type":"application/octet-stream"},body});
+ }
+ async function worker(){try{while(!stopped){const i=next++;if(i>=totalChunks)return;if(received.has(i))continue;let last:unknown;
+  for(let n=0;n<5;n++){try{await put(i);last=undefined;break;}catch(e){last=e;if([400,401,403,404,413,429].includes((e as {status?:number}).status||0))break;if(n<4)await wait(400*2**n);}}
+  if(last)throw last;done+=size(i);report();
+ }}catch(e){stopped=true;throw e;}}
+ const outcomes=await Promise.allSettled(Array.from({length:Math.min(6,totalChunks)},()=>worker()));const failure=outcomes.find(x=>x.status==="rejected");if(failure?.status==="rejected")throw failure.reason;
+ const result=await get<Result>(base+"/complete",{method:"POST"});
+ if(!result.mediaUrl||result.storage!=="s3")throw Error("ООХ не подтвердило завершение загрузки.");
+ onProgress?.(100);return result;
 };
