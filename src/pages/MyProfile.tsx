@@ -1,4 +1,6 @@
+// GITUS_PLATFORM_GUEST_PROFILE_V1
 import React, { useState, useEffect } from "react";
+import { Link } from "react-router-dom";
 import { useNavigate } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
@@ -14,6 +16,7 @@ import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 // GITUS_REPO_VISIBILITY_V1
 import { Eye, EyeOff } from "lucide-react";
 interface Repository {
+  guestPreview?: boolean;
   externalId?: string;
   hidden?: boolean;
   name: string;
@@ -24,6 +27,8 @@ interface Repository {
 }
 
 interface User {
+  guest?: boolean;
+  guest_github_username?: string|null;
   username: string;
   user_tag?: string | null;
   skills: string;
@@ -270,6 +275,8 @@ const MyProfile = () => {
                 </div>
                 <div>
                   <CardTitle className="text-2xl">{user.username}</CardTitle>
+                  {user.guest&&<Link className="text-sm text-primary underline" to="/guest/account">Управление гостевой сессией / регистрация</Link>}
+                  {user.guest&&<p className="text-xs text-muted-foreground">Временный гость{user.guest_github_username?" · GitHub: "+user.guest_github_username+" (не подтверждён)":""}</p>}
                   <CardDescription className="mt-1">
                     {user.skills || "Навыки не указаны"}
                   </CardDescription>
@@ -531,7 +538,7 @@ const RepositoryItem = ({ repo, user, provider, onDownload, downloadLoading,onVi
           >
             {repo.name}
           </a>
-          <span className={"mt-1 inline-flex items-center gap-1 rounded-full px-2 py-1 text-xs "+(repo.hidden?"bg-muted text-muted-foreground":"bg-primary/10 text-primary")}>{repo.hidden?<EyeOff size={13}/>:<Eye size={13}/>} {repo.hidden?"Скрыт в SocialBird":"Публичный в SocialBird"}</span>
+          {!repo.guestPreview&&<span className={"mt-1 inline-flex items-center gap-1 rounded-full px-2 py-1 text-xs "+(repo.hidden?"bg-muted text-muted-foreground":"bg-primary/10 text-primary")}>{repo.hidden?<EyeOff size={13}/>:<Eye size={13}/>} {repo.hidden?"Скрыт в SocialBird":"Публичный в SocialBird"}</span>}
           <div className="flex items-center mt-1 space-x-4 text-sm text-gray-600 dark:text-gray-400">
             {repo.stargazers_count !== undefined && (
               <span className="flex items-center">
@@ -547,8 +554,8 @@ const RepositoryItem = ({ repo, user, provider, onDownload, downloadLoading,onVi
           </div>
         </div>
         <div className="flex flex-wrap gap-2">
-          <Button type="button" size="sm" variant="outline" className="gap-2" disabled={visibilityBusy||!repo.externalId} title={!repo.externalId?"Обновите список репозиториев":"Меняет видимость только в SocialBird"} onClick={onVisibility}>{repo.hidden?<Eye size={16}/>:<EyeOff size={16}/>} {repo.hidden?"Показать":"Скрыть"}</Button>
-          {provider === "github" && (
+          {!repo.guestPreview&&<Button type="button" size="sm" variant="outline" className="gap-2" disabled={visibilityBusy||!repo.externalId} title={!repo.externalId?"Обновите список репозиториев":"Меняет видимость только в SocialBird"} onClick={onVisibility}>{repo.hidden?<Eye size={16}/>:<EyeOff size={16}/>} {repo.hidden?"Показать":"Скрыть"}</Button>}
+          {provider === "github" && !repo.guestPreview && (
             <>
               <Button
                 size="sm"
