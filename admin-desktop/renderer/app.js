@@ -394,4 +394,14 @@ function render() {
   return renderLogin();
 }
 
-render();
+// GITUS_ADMIN_SESSION_RESTORE_V2
+async function startAdmin(){
+  if(typeof api.restoreSession!=="function"){render();return;}
+  root.textContent="Проверяем административную сессию…";
+  try{
+    const session=await api.restoreSession();
+    if(session?.admin){state.admin=session.admin;state.stage="dashboard";try{await loadAll();}catch(e){state.error=e.message||String(e);}}
+  }catch(e){state.error=e.message||String(e);}
+  render();
+}
+void startAdmin();
