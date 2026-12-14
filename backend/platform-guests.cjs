@@ -86,7 +86,7 @@ function createPlatformGuests({app,db,bcrypt,transporter,axios,wss}){
    if((method==='GET'&&path==='/guest/me')||(method==='POST'&&['/guest/leave','/guest/upgrade/start','/guest/upgrade/confirm','/guest/repair'].includes(path)))return next();
    if(await repairNeeded(g))fail(409,'Исправьте конфликт гостевого имени в настройках сессии.');
    if(method==='GET'||method==='HEAD'){
-    if(!READ.test(path))fail(403,'Этот раздел недоступен гостям.');
+    if(path!=='/friend-requests/outgoing'&&!READ.test(path))fail(403,'Этот раздел недоступен гостям.');
     await checkRoom(req,uid,path);
     if(/^\/users\/[^/]+$/i.test(path)){
      const json=res.json.bind(res);res.json=data=>{if(data?.user){const {email,...user}=data.user;return json({...data,user});}return json(data);};
@@ -105,6 +105,9 @@ function createPlatformGuests({app,db,bcrypt,transporter,axios,wss}){
    }
    if(method==='POST'&&path==='/add-friend'){if(!id(req.body?.friendId)||Number(req.body.friendId)===uid)fail(400,'Некорректный пользователь.');await rate(uid,'friends',86400,limits.friendsPerDay);return next();}
    if(method==='PATCH'&&/^\/friend-requests\/(?:accept|reject)\/\d+$/.test(path)){await rate(uid,'friend-actions',86400,20);return next();}
+   // GITUS_COMMUNITY_ACTIONS_V1
+   if(method==='DELETE'&&(/^\/friends\/\d+$/.test(path)||/^\/friend-requests\/cancel\/\d+$/.test(path))){await rate(uid,'friend-actions',86400,20);return next();}
+   if(method==='DELETE'&&(/^\/forums\/\d+\/answers\/\d+$/.test(path)||/^\/answers\/\d+\/comments\/\d+$/.test(path))){await rate(uid,'forum-deletions',86400,30);return next();}
    if(method==='POST'&&(/^\/forums(?:\/\d+\/answers)?$/.test(path)||/^\/answers\/\d+\/comments$/.test(path))){await rate(uid,'forum',86400,limits.forumPerDay);if(JSON.stringify(req.body||{}).length>12000)fail(413,'Публикация слишком длинная.');return next();}
    if(method==='POST'&&path==='/livekit/calls'){
     const targets=req.body?.targetIds;
