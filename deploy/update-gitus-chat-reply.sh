@@ -33,8 +33,8 @@ ref=$(run git rev-parse refs/remotes/origin/GITUS)
 stage=$(mktemp -d /opt/socialbird/.update-chat-reply.XXXXXXXX)
 backup=$(mktemp -d /var/backups/socialbird-chat-reply.XXXXXXXX)
 chmod 700 "$backup"
-front=(src/pages/Chats.tsx src/pages/GroupChats.tsx src/lib/stickers.ts src/components/ChatReply.tsx src/components/ChatMessageText.tsx src/lib/chat-emoji.mjs src/lib/chat-text.mjs public/emoji-attribution.txt)
-back=(backend/server.production.js backend/stickers.js backend/chat-replies.cjs)
+front=(src/pages/Chats.tsx src/pages/GroupChats.tsx src/lib/stickers.ts src/components/ChatReply.tsx src/components/ChatMessageText.tsx src/lib/chat-emoji.mjs src/lib/chat-text.mjs public/emoji-attribution.txt src/components/ChatComposerInput.tsx src/components/ChatReceipts.tsx src/components/ChatActions.tsx src/components/SocialDialogHost.tsx src/lib/chat-actions.ts src/lib/dialogs.ts src/components/StickerBubble.tsx src/App.tsx)
+back=(backend/server.production.js backend/stickers.js backend/chat-replies.cjs backend/chat-actions.cjs)
 if [[ -f backend/server.js ]];then back+=(backend/server.js);fi
 files=("${front[@]}" "${back[@]}")
 activated=0
@@ -53,15 +53,15 @@ cleanup(){
 }
 trap cleanup EXIT
 echo "[1/5] Stage current live sources, preserving other patches"
-rsync -a --exclude /backend/ --exclude /node_modules/ --exclude /dist/ --exclude /.git/ --exclude /android-app/ --exclude /admin-desktop/ "$APP/" "$stage/"
+rsync -a --exclude /backend/ --exclude /node_modules/ --exclude /dist/ --exclude /.git/ --exclude /android-app/ --exclude /admin-desktop/ --exclude '/.update-*' --exclude '/.video-build.*' --exclude '/.livekit-*' --exclude '/.apps-build.*' "$APP/" "$stage/"
 mkdir -p "$stage/backend" "$stage/deploy"
 ln -s "$APP/node_modules" "$stage/node_modules"
 for f in "${files[@]}";do if [[ -f "$APP/$f" ]];then mkdir -p "$backup/$(dirname "$f")" "$stage/$(dirname "$f")";cp -a "$APP/$f" "$backup/$f";cp -a "$APP/$f" "$stage/$f";fi;done
-new=(src/components/ChatReply.tsx src/components/ChatMessageText.tsx src/lib/chat-emoji.mjs src/lib/chat-text.mjs backend/chat-replies.cjs public/emoji-attribution.txt deploy/apply-gitus-chat-reply.mjs deploy/test-gitus-chat-reply.mjs deploy/install-chat-emoji-assets.sh)
+new=(src/components/ChatReply.tsx src/components/ChatMessageText.tsx src/lib/chat-emoji.mjs src/lib/chat-text.mjs backend/chat-replies.cjs public/emoji-attribution.txt deploy/apply-gitus-chat-reply.mjs deploy/test-gitus-chat-reply.mjs deploy/install-chat-emoji-assets.sh deploy/apply-gitus-chat-layout.mjs deploy/apply-gitus-chat-receipts.mjs deploy/apply-gitus-chat-actions-ui.mjs src/components/ChatComposerInput.tsx src/components/ChatReceipts.tsx src/components/ChatActions.tsx src/components/SocialDialogHost.tsx src/lib/chat-actions.ts src/lib/dialogs.ts backend/chat-actions.cjs deploy/apply-gitus-chat-dialog-host.mjs deploy/test-gitus-chat-actions.cjs)
 for f in "${new[@]}";do mkdir -p "$stage/$(dirname "$f")";run git show "$ref:$f" > "$stage/$f";done
 chown -R "$APP_USER:$APP_USER" "$stage";chmod 755 "$stage"
 echo "[2/5] Apply patch and build frontend"
-run bash -c 'set -e;cd "$1";node deploy/apply-gitus-chat-reply.mjs;node deploy/test-gitus-chat-reply.mjs;bash deploy/install-chat-emoji-assets.sh; npm run build' _ "$stage"
+run bash -c 'set -e;cd "$1";node deploy/apply-gitus-chat-reply.mjs;node deploy/apply-gitus-chat-layout.mjs;node deploy/apply-gitus-chat-receipts.mjs;node deploy/apply-gitus-chat-actions-ui.mjs;node deploy/apply-gitus-chat-dialog-host.mjs;node deploy/test-gitus-chat-reply.mjs;node deploy/test-gitus-chat-actions.cjs;bash deploy/install-chat-emoji-assets.sh; npm run build' _ "$stage"
 for f in "${back[@]}";do node --check "$stage/$f";done
 test -s "$stage/dist/index.html";test -s "$stage/dist/emoji/twemoji/1f602.svg"
 # Preserve previously deployed APK and older hashed assets.
@@ -96,6 +96,6 @@ echo "[5/5] Verify website and emoji static asset"
 curl -fsS --max-time 15 --resolve socialbird.ru:443:127.0.0.1 https://socialbird.ru/emoji/twemoji/1f602.svg -o "$stage/served.svg"
 cmp "$APP/dist/emoji/twemoji/1f602.svg" "$stage/served.svg"
 curl -fsS --max-time 15 --resolve socialbird.ru:443:127.0.0.1 https://socialbird.ru/ >/dev/null
-echo "GITUS_CHAT_REPLY_OK: $ref"
+echo "GITUS_CHAT_UPGRADE_OK: $ref"
 echo "Backup: $backup"
 echo "Authenticated smoke test: reply to text, emoji, sticker and file in both chat types; reload and click the quote."

@@ -1,0 +1,11 @@
+const assert=require('node:assert/strict');
+const {isUnicodeReaction,forwardContent,scopeInfo}=require('../backend/chat-actions.cjs');
+for(const emoji of ['❤️','😂','👍🏽','👩🏽‍💻','🇷🇺','1️⃣','🏳️‍🌈'])assert(isUnicodeReaction(emoji),emoji);
+for(const value of ['','test','😀😀','<script>','javascript:alert(1)','123','a❤️'])assert(!isUnicodeReaction(value),value);
+const row={id:1,user_id:10,username:'Alice',message:'caption',media:'/uploads/a.png',file_name:'a.png',file_size:123,reply_to_id:9};
+const hidden=forwardContent(row,{hideAuthor:true,hideCaption:true});
+assert.equal(hidden.forward_author,null);assert.equal(hidden.message,'');assert.equal(hidden.media,row.media);assert(!('user_id' in hidden));assert(!('reply_to_id' in hidden));
+assert.equal(forwardContent({...row,media:null},{hideAuthor:true,hideCaption:true}).message,'caption');
+assert.equal(forwardContent(row,{}).forward_author,'Alice');
+assert.equal(scopeInfo('personal').table,'messages');assert.equal(scopeInfo('group').table,'group_chat_messages');assert.throws(()=>scopeInfo('bad'));
+console.log('Forwarding privacy and reaction validation tests passed');

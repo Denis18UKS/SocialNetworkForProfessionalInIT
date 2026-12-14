@@ -5,12 +5,15 @@ on:
     paths:
       - "src/pages/Chats.tsx"
       - "src/pages/GroupChats.tsx"
-      - "src/components/ChatReply.tsx"
-      - "src/components/ChatMessageText.tsx"
-      - "src/lib/chat-emoji.mjs"
-      - "src/lib/chat-text.mjs"
-      - "backend/chat-replies.cjs"
-      - "deploy/*gitus-chat-reply*"
+      - "src/components/Chat*.tsx"
+      - "src/components/SocialDialogHost.tsx"
+      - "src/components/StickerBubble.tsx"
+      - "src/lib/chat-*"
+      - "src/lib/dialogs.ts"
+      - "src/App.tsx"
+      - "backend/chat-*.cjs"
+      - "backend/server.js"
+      - "deploy/*gitus-chat*"
       - "deploy/install-chat-emoji-assets.sh"
       - ".github/workflows/gitus-chat-reply.yml"
   workflow_dispatch:
@@ -26,15 +29,21 @@ jobs:
         with:
           node-version: "22"
           cache: npm
-      - name: Validate source and additive reply migration
+      - name: Validate backend, migrations and deployment syntax
         run: |
           bash -n deploy/update-gitus-chat-reply.sh
           bash -n deploy/install-chat-emoji-assets.sh
           node --check backend/server.js
           node --check backend/stickers.js
           node --check backend/chat-replies.cjs
+          node --check backend/chat-actions.cjs
           node deploy/test-gitus-chat-reply.mjs
+          node deploy/test-gitus-chat-actions.cjs
           node deploy/apply-gitus-chat-reply.mjs
+          node deploy/apply-gitus-chat-layout.mjs
+          node deploy/apply-gitus-chat-receipts.mjs
+          node deploy/apply-gitus-chat-actions-ui.mjs
+          node deploy/apply-gitus-chat-dialog-host.mjs
           git diff --exit-code
       - name: Install local SVG emoji set
         run: bash deploy/install-chat-emoji-assets.sh
@@ -53,3 +62,8 @@ jobs:
           test -s dist/emoji-attribution.txt
           grep -rlF '/emoji/twemoji/' dist/assets --include='*.js' >/dev/null
           grep -rlF 'replyToId' dist/assets --include='*.js' >/dev/null
+          grep -rlF 'receipts/ack' dist/assets --include='*.js' >/dev/null
+          grep -rlF 'reaction-library' dist/assets --include='*.js' >/dev/null
+          grep -rlF 'Скрыть имя автора' dist/assets --include='*.js' >/dev/null
+      - name: Report remaining native browser dialogs
+        run: grep -RnE '\b(window\.)?(alert|confirm|prompt)\(' src admin-desktop/renderer --include='*.tsx' --include='*.ts' --include='*.js' || true
