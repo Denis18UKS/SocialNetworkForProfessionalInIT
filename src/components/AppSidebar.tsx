@@ -1,3 +1,4 @@
+// GITUS_PLATFORM_GUEST_SIDEBAR_V1
 import {
   Award,
   Ban,
@@ -124,6 +125,7 @@ export function AppSidebar() {
   ];
 
   const authItems: NavItem[] = [
+    ...(role==="guest"?[{title:"Гостевая сессия",url:"/guest/account",icon:User}]:[]),
     { title: t("myProfile"), url: "/profile", icon: User },
     { title: t("chats"), url: "/chats", icon: MessageSquare },
     { title: t("groupChats"), url: "/group-chats", icon: MessagesSquare },
