@@ -31,7 +31,20 @@ function forum(s){
  s=s.replaceAll('if (!response.ok) throw new Error('+ '\x60HTTP error: $'+'{response.status}\x60'+');',errorLine);
  s=swap(s,"currentUser &&\n        (currentUser.role === 'admin' || currentUser.id === question.user_id);","currentUser && currentUser.role !== 'guest' &&\n        (currentUser.role === 'admin' || Number(currentUser.id) === Number(question.user_id));");
  s=s.replace('className="flex items-center justify-between"','className="flex flex-wrap items-center justify-between gap-3"');
- s=section(s,'<div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">','{/* Модальное окно просмотра вопроса */}',part=>{
+ // Locate the question list by its map expression, independent of CSS and indentation.
+ const map=/\{\s*questions\s*\.\s*map\s*\(/.exec(s);
+ if(!map)throw Error('Forum question map not found');
+ const before=s.slice(0,map.index);
+ const wrappers=[...before.matchAll(/<div\b[^<>]*>\s*$/g)];
+ const wrapper=wrappers.at(-1);
+ if(!wrapper)throw Error('Forum question list wrapper not found');
+ const after=s.slice(map.index);
+ const ending=/\)\s*\)\s*\}\s*<\/div\s*>/.exec(after);
+ if(!ending)throw Error('Forum question list closing wrapper not found');
+ const start=wrapper.index,end=map.index+ending.index+ending[0].length;
+ const original=s.slice(start,end);
+ if(!original.includes('questions.map')||!original.includes('setSelectedQuestion(q)'))throw Error('Unexpected forum list structure');
+ s=s.slice(0,start)+((part)=>{
   if(!part.includes('handleCloseQuestion(q.id)')||!part.includes('handleDeleteQuestion(q.id)'))throw Error('Forum actions missing');
   return ['<div className="space-y-2.5">',
   '{questions.length===0&&<div className="rounded-xl border border-dashed border-border p-8 text-center text-sm text-muted-foreground">Пока нет вопросов. Создайте первый вопрос.</div>}',
@@ -41,7 +54,7 @@ function forum(s){
   '<p className="mt-1 line-clamp-2 whitespace-pre-wrap break-words text-sm text-muted-foreground">{textWithoutCodeBlocks(q.description)||q.description}</p><div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-muted-foreground"><span className="flex h-6 w-6 items-center justify-center rounded-full bg-primary/15 font-semibold text-primary">{(q.user||"А").charAt(0).toUpperCase()}</span><span className="font-medium text-foreground">{q.user||"Аноним"}</span><span>·</span><time>{new Date(q.created_at).toLocaleDateString("ru-RU")}</time></div></div></div>',
   '<div className="flex flex-wrap items-center gap-1 border-t border-border/60 px-2 py-1.5 sm:px-3"><Button size="sm" variant="ghost" className="h-8 gap-1.5 px-2.5 text-xs" onClick={()=>setSelectedQuestion(q)}>Открыть вопрос</Button><Button size="sm" variant="secondary" className="h-8 gap-1.5 px-2.5 text-xs" onClick={()=>navigate("/forums/"+q.id+"/answers")}><MessageSquare className="h-4 w-4"/>Ответы</Button><div className="ml-auto flex flex-wrap gap-1">',
   '{canResolveQuestion(q)&&<Button size="sm" variant="ghost" className="h-8 gap-1.5 px-2.5 text-xs" onClick={()=>handleCloseQuestion(q.id)}><Check className="h-4 w-4"/>Решён</Button>}{canDeleteQuestion()&&<Button size="sm" variant="ghost" className="h-8 gap-1.5 px-2.5 text-xs text-muted-foreground hover:text-destructive" onClick={()=>handleDeleteQuestion(q.id)}><Trash2 className="h-4 w-4"/>Удалить</Button>}</div></div></motion.article>))}</div>\n\n'].join('\n');
- });
+ })(original)+s.slice(end);
  return s;
 }
 function answers(s){
