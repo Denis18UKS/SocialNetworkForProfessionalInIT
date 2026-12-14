@@ -68,7 +68,7 @@ for f in backend/server.production.js src/pages/MyProfile.tsx src/pages/UsersPro
 echo "[3/5] Building frontend before modifying live files"
 run bash -c 'cd "$1" && npm run build' _ "$stage"
 test -s "$stage/dist/index.html"
-grep -rlF 'Скрыт в SocialBird' "$stage/dist/assets" --include="*.js" >/dev/null
+if grep -Fq GITUS_REPOSITORY_LIST_UI_V2 "$stage/src/pages/MyProfile.tsx"; then grep -rlF 'Фильтр видимости' "$stage/dist/assets" --include='*.js' >/dev/null; else grep -rlF 'Скрыт в SocialBird' "$stage/dist/assets" --include='*.js' >/dev/null; fi
 if [[ -d "$APP/dist/assets" ]]; then cp -an "$APP/dist/assets/." "$stage/dist/assets/"; fi
 if [[ -d "$stage/dist/sounds/socialbird" ]]; then find "$stage/dist/sounds" -type d -exec chmod 755 {} +; find "$stage/dist/sounds/socialbird" -type f -name "*.wav" -exec chmod 644 {} +; fi
 chmod 755 "$stage/dist"
