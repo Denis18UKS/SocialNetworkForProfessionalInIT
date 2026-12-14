@@ -64,6 +64,7 @@ if(!owner.includes('GITUS_REPO_VISIBILITY_V1')){
  '  const handleDownload = async (repoName: string) => {'].join('\n');
  owner=replace(owner,'  const handleDownload = async (repoName: string) => {',method);
  owner=replace(owner,'disabled={repoRefreshing}','disabled={repoRefreshing||visibilityBusy}');
+ owner=replace(owner,'    setRepoPage(1);\n  }, [activeProvider, githubRepositories, gitlabRepositories]);','    setRepoPage(page=>Math.min(page,Math.max(1,Math.ceil(source.filter(repo=>repo.name.toLowerCase().includes(searchTerm.toLowerCase())).length/10))));\n  }, [activeProvider, githubRepositories, gitlabRepositories]);\n  useEffect(()=>setRepoPage(1),[activeProvider]);');
  owner=replace(owner,'key={\x60$'+'{activeProvider}-$'+'{repo.name}-$'+'{repoCacheVersion}\x60}','key={\x60$'+'{activeProvider}-$'+'{repo.externalId||repo.html_url}-$'+'{repoCacheVersion}\x60}');
  owner=replace(owner,'                      downloadLoading={downloadLoading}','                      downloadLoading={downloadLoading}\n                      onVisibility={()=>void changeRepoVisibility(repo)}\n                      visibilityBusy={visibilityBusy||repoRefreshing}');
  owner=replace(owner,'const RepositoryItem = ({ repo, user, provider, onDownload, downloadLoading }: {','const RepositoryItem = ({ repo, user, provider, onDownload, downloadLoading,onVisibility,visibilityBusy }: {');
