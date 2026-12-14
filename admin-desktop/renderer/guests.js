@@ -27,8 +27,8 @@
    const field=document.getElementById('guest-created-link');if(!field)return;
    try{await navigator.clipboard.writeText(field.value);state.notice='Ссылка скопирована.';redraw();}catch{field.focus();field.select();state.notice='Скопируйте выделенную ссылку вручную.';}
   });
-  document.querySelectorAll('.guest-revoke-invite').forEach(button=>button.addEventListener('click',()=>{if(confirm('Отозвать ссылку и завершить все её временные сессии?'))void run(async()=>{await api.revokeGuestInvite(button.dataset.id);state.guestInviteUrl='';state.notice='Приглашение отозвано.';});}));
-  document.querySelectorAll('.guest-revoke-user').forEach(button=>button.addEventListener('click',()=>{if(confirm('Завершить доступ этого гостя?'))void run(async()=>{await api.revokeGuestAccount(Number(button.dataset.id));state.notice='Гостевой доступ завершён.';});}));
+  document.querySelectorAll('.guest-revoke-invite').forEach(button=>button.addEventListener('click',async()=>{if(await window.SBDialog.confirm('Отозвать ссылку и завершить все её временные сессии?'))void run(async()=>{await api.revokeGuestInvite(button.dataset.id);state.guestInviteUrl='';state.notice='Приглашение отозвано.';});}));
+  document.querySelectorAll('.guest-revoke-user').forEach(button=>button.addEventListener('click',async()=>{if(await window.SBDialog.confirm('Завершить доступ этого гостя?'))void run(async()=>{await api.revokeGuestAccount(Number(button.dataset.id));state.notice='Гостевой доступ завершён.';});}));
  }
  window.SBGuestAdmin=Object.freeze({render,bind});
 })();

@@ -11,6 +11,7 @@ on:
       - "src/lib/chat-*"
       - "src/lib/dialogs.ts"
       - "src/App.tsx"
+      - "admin-desktop/renderer/**"
       - "src/pages/**"
       - "src/components/**"
       - "backend/chat-*.cjs"
@@ -47,6 +48,7 @@ jobs:
           node deploy/apply-gitus-chat-actions-ui.mjs
           node deploy/apply-gitus-chat-dialog-host.mjs
           node deploy/apply-gitus-social-dialogs.mjs
+          for f in admin-desktop/renderer/*.js; do node --check "$f"; done
           git diff --exit-code
       - name: Install local SVG emoji set
         run: bash deploy/install-chat-emoji-assets.sh
@@ -69,4 +71,5 @@ jobs:
           grep -rlF 'reaction-library' dist/assets --include='*.js' >/dev/null
           grep -rlF 'Скрыть имя автора' dist/assets --include='*.js' >/dev/null
       - name: Report remaining native browser dialogs
-        run: grep -RnE '\b(window\.)?(alert|confirm|prompt)\(' src admin-desktop/renderer --include='*.tsx' --include='*.ts' --include='*.js' || true
+        run: |
+          grep -RnE '\b(window\.)?(alert|confirm|prompt)\(' src admin-desktop/renderer --include='*.tsx' --include='*.ts' --include='*.js' | grep -v 'window.SBDialog\.' && exit 1 || true

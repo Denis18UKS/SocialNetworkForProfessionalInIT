@@ -285,7 +285,7 @@ function bindUserActions() {
     const blocked = button.dataset.blocked === '1';
     let reason = '';
     if (blocked) {
-      reason = String(window.prompt('Укажите причину блокировки пользователя:') || '').trim();
+      reason = String(await window.SBDialog.prompt('Укажите причину блокировки пользователя:') || '').trim();
       if (!reason) return;
     }
     state.busy = true;
@@ -304,8 +304,8 @@ function bindUserActions() {
   document.querySelectorAll('.delete-user-btn').forEach((button) => button.addEventListener('click', async () => {
     const id = Number(button.dataset.id);
     const name = String(button.dataset.name || `#${id}`);
-    if (!window.confirm(`Удалить пользователя ${name}? Аккаунт будет деактивирован и анонимизирован, чтобы не сломать связанные сообщения.`)) return;
-    const reason = String(window.prompt('Причина удаления:', 'Удалено администратором') || '').trim();
+    if (!await window.SBDialog.confirm(`Удалить пользователя ${name}? Аккаунт будет деактивирован и анонимизирован, чтобы не сломать связанные сообщения.`)) return;
+    const reason = String(await window.SBDialog.prompt('Причина удаления:', 'Удалено администратором') || '').trim();
     if (!reason) return;
     state.busy = true;
     state.error = '';
@@ -357,7 +357,7 @@ function bindModerationActions() {
   }));
   document.querySelectorAll('.post-delete-btn').forEach((button) => button.addEventListener('click', async () => {
     const id = Number(button.dataset.id);
-    if (!window.confirm('Удалить публикацию без возможности восстановления?')) return;
+    if (!await window.SBDialog.confirm('Удалить публикацию без возможности восстановления?')) return;
     state.busy = true;
     state.error = '';
     render();

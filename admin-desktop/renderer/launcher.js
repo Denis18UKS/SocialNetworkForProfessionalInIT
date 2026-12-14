@@ -15,6 +15,6 @@ cinemaLaunch?.addEventListener('click', async () => {
   try {
     await window.socialBirdAdmin.openCinemaManager();
   } catch (error) {
-    window.alert(error?.message || String(error));
+    await window.SBDialog.alert(error?.message || String(error));
   }
 });

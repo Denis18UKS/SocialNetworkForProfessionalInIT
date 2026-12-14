@@ -235,7 +235,7 @@ async function saveTitle(event) {
 
 async function deleteSelectedTitle() {
   if (!state.selected) return;
-  if (!window.confirm(`Удалить «${state.selected.title}» из библиотеки C-Party? Серии тоже будут удалены.`)) return;
+  if (!await window.SBDialog.confirm(`Удалить «${state.selected.title}» из библиотеки C-Party? Серии тоже будут удалены.`)) return;
   state.busy = true;
   state.error = '';
   try {
@@ -315,7 +315,7 @@ async function addEpisode(event) {
 }
 
 async function deleteEpisode(id) {
-  if (!window.confirm('Удалить эту серию из библиотеки?')) return;
+  if (!await window.SBDialog.confirm('Удалить эту серию из библиотеки?')) return;
   state.busy = true;
   state.error = '';
   try {

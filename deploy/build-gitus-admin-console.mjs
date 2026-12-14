@@ -4,7 +4,7 @@ const root=process.argv[2]||'.';
 const src=path.join(root,'admin-desktop','renderer');
 const out=path.join(root,'public','admin-console');
 fs.mkdirSync(out,{recursive:true});
-for(const f of ['app.js','export.js','launcher.js','select.js','guests.js','styles.css','cinema.js','cinema.css','index.html','cinema.html'])fs.copyFileSync(path.join(src,f),path.join(out,f));
+for(const f of ['dialogs.js','app.js','export.js','launcher.js','select.js','guests.js','styles.css','cinema.js','cinema.css','index.html','cinema.html'])fs.copyFileSync(path.join(src,f),path.join(out,f));
 fs.copyFileSync(path.join(root,'admin-desktop','web','browser-bridge.js'),path.join(out,'browser-bridge.js'));
 const replace=(f,a,b)=>{const file=path.join(out,f);const s=fs.readFileSync(file,'utf8');if(!s.includes(a))throw Error('Missing web renderer anchor: '+f+' '+a);fs.writeFileSync(file,s.replace(a,b));};
 replace('index.html',"connect-src 'none'; object-src 'none'; frame-src 'none';","connect-src https://api.socialbird.ru; object-src 'none'; frame-src 'self';");
