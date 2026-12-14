@@ -28,7 +28,7 @@ if(!l.includes(marker)){
     const c=calls.get(callId);
     if(!c||!c.ready||c.members.get(userId)!=='invited'||now()-c.created>60000)return false;
     await checkMembership(c,userId);
-    if(c.members.get(userId)!=='invited')return false;
+    if(!calls.has(c.id)||c.members.get(userId)!=='invited'||now()-c.created>60000)return false;
     await leave(c,userId);return true;
   });
 `+anchor);
@@ -54,14 +54,17 @@ if(!p.includes(marker)){
     if(!isAuthenticated)return;
     const runAction=async()=>{
       const u=new URL(window.location.href),action=u.searchParams.get('sb_call_action'),id=u.searchParams.get('sb_call_id');
-      if(!action||!id||!['answer','open','decline'].includes(action)||sessionRef.current)return;
+      if(!action||!id||!['answer','open','decline'].includes(action))return;
+      if(!/^[a-f0-9-]{36}$/i.test(id))return;
+      if(sessionRef.current)return;
       u.searchParams.delete('sb_call_action');u.searchParams.delete('sb_call_id');window.history.replaceState(window.history.state,'',u.toString());
       try{
         const data=await request<Inbox>('/livekit/inbox');
         if(data.state!=='invited'||data.call?.callId!==id){toast.info('Вызов уже завершён');return;}
+        if(sessionRef.current||incomingRef.current&&incomingRef.current.callId!==id)return;
         setInvite(data.call);
         if(action==='answer')await acceptIncoming();
-        else if(action==='decline')declineIncoming();
+        else if(action==='decline')await request('/livekit/push/native-decline','POST',{callId:id});
       }catch{toast.error('Не удалось получить входящий звонок');}
     };
     const wake=()=>{void runAction();};
@@ -75,8 +78,10 @@ out.set(provider,p);
 let a=read(app);
 if(!a.includes('import LiveKitPushRegistration')){
  const anchor="import PushCallRegistration from './components/PushCallRegistration';";
- a=one(a,anchor,'import LiveKitPushRegistration from "./components/LiveKitPushRegistration";');
- a=one(a,'<PushCallRegistration />','<LiveKitPushRegistration />');
+ if(a.includes(anchor))a=one(a,anchor,'import LiveKitPushRegistration from "./components/LiveKitPushRegistration";');
+ else a=one(a,"import NativeAppBridge from './components/NativeAppBridge';","import NativeAppBridge from './components/NativeAppBridge';\nimport LiveKitPushRegistration from './components/LiveKitPushRegistration';");
+ if(a.includes('<PushCallRegistration />'))a=one(a,'<PushCallRegistration />','<LiveKitPushRegistration />');
+ else a=one(a,'<NativeAppBridge />','<NativeAppBridge />\n      <LiveKitPushRegistration />');
 }
 out.set(app,a);
 let w=read(sw);
@@ -88,8 +93,17 @@ if(!w.includes(marker)){
     event.waitUntil((async()=>{
       const id=String(data.callId||'');if(!/^[a-f0-9-]{36}$/i.test(id))return;
       const tag='sb-livekit-'+id;
-      if(data.type==='sb-livekit-end'){for(const n of await self.registration.getNotifications({tag}))n.close();return;}
-      if(Number(data.expiresAt)<=Date.now())return;
+      const state=await caches.open('sb-livekit-push-state-v1');
+      const marker=new Request(new URL('/__sb_livekit_ended__/'+id,self.location.origin));
+      const now=Date.now();
+      if(data.type==='sb-livekit-end'){
+        await state.put(marker,new Response(String(now+120000)));
+        for(const n of await self.registration.getNotifications({tag}))n.close();
+        return;
+      }
+      if(Number(data.expiresAt)<=now)return;
+      const tombstone=await state.match(marker);if(tombstone&&Number(await tombstone.text())>now)return;
+      for(const key of await state.keys()){const value=await state.match(key);if(!value||Number(await value.text())<=now)await state.delete(key);}
       const windows=await self.clients.matchAll({type:'window',includeUncontrolled:true});
       if(windows.some(c=>c.visibilityState==='visible'&&c.focused))return; // Inbox renders the foreground call.
       await self.registration.showNotification(data.title||'Входящий звонок SocialBird',{body:data.body||'',tag,icon:'/favicon.ico',badge:'/favicon.ico',requireInteraction:true,renotify:false,data:{type:'sb-livekit',callId:id,expiresAt:data.expiresAt,declineTicket:data.declineTicket},actions:[{action:'answer',title:'Ответить'},{action:'decline',title:'Отклонить'}]});
@@ -108,7 +122,7 @@ if(!w.includes(marker)){
       const u=new URL('/',self.location.origin);u.searchParams.set('sb_call_id',data.callId);u.searchParams.set('sb_call_action',action==='answer'?'answer':'open');
       const clients=await self.clients.matchAll({type:'window',includeUncontrolled:true});
       const c=clients.find(c=>new URL(c.url).origin===self.location.origin);
-      if(c){await c.focus();c.postMessage({type:'SB_LIVEKIT_PUSH_OPEN',callId:data.callId,action:action==='answer'?'answer':'open'});}
+      if(c){await c.focus();if(c.visibilityState==='visible')c.postMessage({type:'SB_LIVEKIT_PUSH_OPEN',callId:data.callId,action:action==='answer'?'answer':'open'});else await c.navigate(u.href);}
       else await self.clients.openWindow(u.href);
     })());return;
   }
