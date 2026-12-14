@@ -1,3 +1,5 @@
+// GITUS_PLATFORM_GUEST_ROUTES_V1
+import PlatformGuestEntry, {PlatformGuestAccount,PlatformGuestGuard} from "./pages/PlatformGuest";
 import { useEffect } from "react";
 import { Toaster } from "@/components/ui/toaster";
 import { Toaster as Sonner } from "@/components/ui/sonner";
@@ -93,6 +95,7 @@ const AppLayout = () => {
       <NativeAppBridge />
       <NativeCallAudioBridge />
       <PushCallDeepLinkBridge />
+      <PlatformGuestGuard />
       <RealtimeNotifications />
       <PushCallRegistration />
       <GlobalCallOverlay />
@@ -109,6 +112,8 @@ const AppLayout = () => {
               <Routes>
                 <Route path="/" element={<Index />} />
                 <Route path="/register" element={<Register />} />
+                <Route path="/invite" element={<PlatformGuestEntry />} />
+                <Route path="/guest/account" element={<PlatformGuestAccount />} />
                 <Route path="/login" element={<Login />} />
                 <Route path="/profile" element={<MyProfile />} />
                 <Route path="/profile/edit" element={<EditProfile />} />
