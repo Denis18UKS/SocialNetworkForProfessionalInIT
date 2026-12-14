@@ -45,6 +45,21 @@ public class SocialBirdFirebaseMessagingService extends FirebaseMessagingService
         if (type.isBlank()) return;
 
         createChannels();
+        JSONObject call = parsePayload(data);
+        if (call.optBoolean("livekit", false) && ("CALL_INVITE".equals(type) || "CALL_HANGUP".equals(type))) {
+            String id = call.optString("callId", "");
+            long uid = call.optLong("recipientId", -1), expires = call.optLong("expiresAt", 0);
+            if (!LiveKitNotificationActionReceiver.validId(id)
+                || !LiveKitNotificationActionReceiver.matchesAccount(LiveKitNotificationActionReceiver.auth(this), uid)) return;
+            if ("CALL_HANGUP".equals(type)) {
+                LiveKitNotificationActionReceiver.cancel(this, id);
+                return;
+            }
+            if (expires <= System.currentTimeMillis() || expires > System.currentTimeMillis() + 90000L
+                || LiveKitNotificationActionReceiver.ended(this, id)) return;
+            if (!MainActivity.isVisible()) showIncomingCall(data);
+            return;
+        }
         if ("CALL_HANGUP".equals(type)) {
             BackgroundMessagingService.dismissIncomingCallNotification(this);
             return;
@@ -94,7 +109,10 @@ public class SocialBirdFirebaseMessagingService extends FirebaseMessagingService
         if (manager == null) return;
 
         JSONObject payload = parsePayload(data);
-        String route = value(data, "route", "/");
+        boolean livekit = payload.optBoolean("livekit", false);
+        String callId = payload.optString("callId", "");
+        long expires = payload.optLong("expiresAt", 0);
+        String route = livekit ? "/?sb_call_id=" + Uri.encode(callId) : value(data, "route", "/");
         String title = value(data, "title", "Входящий звонок SocialBIRD");
         String body = value(data, "body", "Входящий голосовой звонок");
         boolean video = "video".equalsIgnoreCase(payload.optString("callKind", "voice"));
@@ -107,7 +125,7 @@ public class SocialBirdFirebaseMessagingService extends FirebaseMessagingService
             .putExtra(BackgroundMessagingService.EXTRA_CALL_JSON, payload.toString());
         PendingIntent ringPending = PendingIntent.getActivity(
             this,
-            5300,
+            livekit ? callId.hashCode() : 5300,
             ringIntent,
             PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
         );
@@ -118,20 +136,28 @@ public class SocialBirdFirebaseMessagingService extends FirebaseMessagingService
             .putExtra(BackgroundMessagingService.EXTRA_CALL_JSON, payload.toString());
         PendingIntent answerPending = PendingIntent.getActivity(
             this,
-            5301,
+            livekit ? callId.hashCode() ^ 1 : 5301,
             answerIntent,
             PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
         );
 
-        Intent declineIntent = new Intent(this, BackgroundMessagingService.class)
-            .setAction(BackgroundMessagingService.ACTION_DECLINE_CALL)
-            .putExtra(BackgroundMessagingService.EXTRA_CALL_JSON, payload.toString());
-        PendingIntent declinePending = PendingIntent.getService(
-            this,
-            5302,
-            declineIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
-        );
+        PendingIntent declinePending;
+        if (livekit) {
+            Intent declineIntent = new Intent(this, LiveKitNotificationActionReceiver.class)
+                .setAction(LiveKitNotificationActionReceiver.ACTION_DECLINE)
+                .setData(Uri.parse("socialbird-internal://decline/" + callId))
+                .putExtra(LiveKitNotificationActionReceiver.EXTRA_ID, callId)
+                .putExtra(LiveKitNotificationActionReceiver.EXTRA_USER, payload.optLong("recipientId", -1))
+                .putExtra(LiveKitNotificationActionReceiver.EXTRA_EXPIRES, expires);
+            declinePending = PendingIntent.getBroadcast(this, callId.hashCode() ^ 2, declineIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+        } else {
+            Intent declineIntent = new Intent(this, BackgroundMessagingService.class)
+                .setAction(BackgroundMessagingService.ACTION_DECLINE_CALL)
+                .putExtra(BackgroundMessagingService.EXTRA_CALL_JSON, payload.toString());
+            declinePending = PendingIntent.getService(this, 5302, declineIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+        }
 
         Notification.Builder builder = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
             ? new Notification.Builder(this, CHANNEL_CALLS)
@@ -142,13 +168,13 @@ public class SocialBirdFirebaseMessagingService extends FirebaseMessagingService
             .setContentTitle(video ? "Входящий видеозвонок" : "Входящий голосовой звонок")
             .setContentText(callerName)
             .setContentIntent(ringPending)
-            .setFullScreenIntent(ringPending, true)
             .setCategory(Notification.CATEGORY_CALL)
             .setVisibility(Notification.VISIBILITY_PUBLIC)
             .setPriority(Notification.PRIORITY_MAX)
             .setOngoing(true)
             .setAutoCancel(false)
-            .setTimeoutAfter(150000L);
+            .setTimeoutAfter(livekit ? Math.max(1L, expires - System.currentTimeMillis()) : 150000L);
+        if (Build.VERSION.SDK_INT < 34 || manager.canUseFullScreenIntent()) builder.setFullScreenIntent(ringPending, true);
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             Person caller = new Person.Builder().setName(callerName).setImportant(true).build();
@@ -166,7 +192,8 @@ public class SocialBirdFirebaseMessagingService extends FirebaseMessagingService
             ).build());
         }
 
-        manager.notify(CALL_NOTIFICATION_ID, builder.build());
+        if (livekit) manager.notify("livekit-" + callId, CALL_NOTIFICATION_ID, builder.build());
+        else manager.notify(CALL_NOTIFICATION_ID, builder.build());
     }
 
     private void showMessageNotification(Map<String, String> data) {
