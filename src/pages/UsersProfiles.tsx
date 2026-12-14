@@ -1,3 +1,6 @@
+// GITUS_REPOSITORY_LIST_UI_V2
+import { RepositoryCardHeader, RepositoryToolbar, RepositoryEmpty, RepositoryPagination, filterRepositories, clampRepositoryPage, repositoryPageSize, type RepositoryVisibilityFilter } from "@/components/RepositoryListUI";
+import { GitCommit, FolderOpen } from "lucide-react";
 // GITUS_PLATFORM_GUEST_PROFILE_V1
 // GITUS_REPO_VISIBILITY_V1
 import React, { useState, useEffect } from "react";
@@ -5,14 +8,13 @@ import { useParams } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { useToast } from "@/hooks/use-toast";
-import { Loader2, ChevronUp, GitFork, Star, Download, File, Folder, ChevronLeft } from "lucide-react";
-import { Input } from "@/components/ui/input";
+import { Loader2, ChevronUp, Download, File, Folder, ChevronLeft } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 import { format } from "date-fns";
 import { ru } from "date-fns/locale";
-import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 
 interface Repository {
+  externalId?: string;
   guestPreview?: boolean;
     name: string;
     html_url: string;
@@ -55,12 +57,10 @@ interface FileInfo {
 const UserProfilePage = () => {
     const { username } = useParams();
     const [user, setUser] = useState<User | null>(null);
-    const [repositories, setRepositories] = useState<Repository[]>([]);
     const [githubRepositories, setGithubRepositories] = useState<Repository[]>([]);
     const [gitlabRepositories, setGitlabRepositories] = useState<Repository[]>([]);
     const [loading, setLoading] = useState(true);
     const [showScrollButton, setShowScrollButton] = useState(false);
-    const [filteredRepositories, setFilteredRepositories] = useState<Repository[]>([]);
     const [searchTerm, setSearchTerm] = useState("");
     const [activeProvider, setActiveProvider] = useState<"github" | "gitlab">("github");
     const [repoPage, setRepoPage] = useState(1);
@@ -109,8 +109,6 @@ const UserProfilePage = () => {
                 const gitlab = data.gitlabRepositories || [];
                 setGithubRepositories(github);
                 setGitlabRepositories(gitlab);
-                setRepositories(github);
-                setFilteredRepositories(github);
                 setGraphData(data.graph || []);
 
                 
@@ -129,24 +127,12 @@ const UserProfilePage = () => {
         fetchUserData();
     }, [username]);
 
-    const handleSearch = (event: React.ChangeEvent<HTMLInputElement>) => {
-        const searchValue = event.target.value.toLowerCase();
-        setSearchTerm(searchValue);
-
-        const source = activeProvider === "github" ? githubRepositories : gitlabRepositories;
-        const filteredRepos = source.filter((repo) =>
-            repo.name.toLowerCase().includes(searchValue)
-        );
-        setFilteredRepositories(filteredRepos);
-        setRepoPage(1);
-    };
-
-    useEffect(() => {
-        const source = activeProvider === "github" ? githubRepositories : gitlabRepositories;
-        setRepositories(source);
-        setFilteredRepositories(source.filter(repo => repo.name.toLowerCase().includes(searchTerm.toLowerCase())));
-        setRepoPage(1);
-    }, [activeProvider, githubRepositories, gitlabRepositories]);
+    const repositories=activeProvider==="github"?githubRepositories:gitlabRepositories;
+    const filteredRepositories=filterRepositories(repositories,searchTerm);
+    const currentRepoPage=clampRepositoryPage(repoPage,filteredRepositories.length);
+    useEffect(()=>{if(repoPage!==currentRepoPage)setRepoPage(currentRepoPage);},[repoPage,currentRepoPage]);
+    const handleSearch=(value:string)=>{setSearchTerm(value);setRepoPage(1);};
+    const handleProvider=(value:"github"|"gitlab")=>{setActiveProvider(value);setRepoPage(1);};
 
     const handleDownload = async (repoName: string) => {
         setDownloadLoading(true);
@@ -240,68 +226,22 @@ const UserProfilePage = () => {
                     transition={{ duration: 0.5, delay: 0.1 }}
                 >
                     <Card>
-                        <CardHeader>
-                            <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
-                                <div>
-                                    <CardTitle>Репозитории</CardTitle>
-                                    <CardDescription className="mt-1">
-                                    {repositories.length} репозиториев
-                                </CardDescription>
-                            </div>
-                            <Tabs value={activeProvider} onValueChange={(value) => setActiveProvider(value as "github" | "gitlab")}>
-                                <TabsList>
-                                    <TabsTrigger value="github">GitHub</TabsTrigger>
-                                    <TabsTrigger value="gitlab" disabled={!user.gitlab_username && gitlabRepositories.length === 0}>GitLab</TabsTrigger>
-                                </TabsList>
-                            </Tabs>
-                            <Input
-                                    type="text"
-                                    value={searchTerm}
-                                    onChange={handleSearch}
-                                    className="w-full sm:w-64"
-                                    placeholder="Поиск репозиториев..."
-                                />
-                            </div>
-                        </CardHeader>
-                        <CardContent>
-                            {filteredRepositories.length === 0 ? (
-                                <div className="text-center py-12">
-                                    <div className="bg-gray-100 dark:bg-gray-800 rounded-full w-16 h-16 flex items-center justify-center mx-auto mb-4">
-                                        <svg xmlns="http://www.w3.org/2000/svg" className="h-8 w-8 text-gray-500" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M9.172 16.172a4 4 0 015.656 0M9 10h.01M15 10h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
-                                        </svg>
-                                    </div>
-                                    <h3 className="text-lg font-medium text-gray-900 dark:text-gray-100">
-                                        Репозитории не найдены
-                                    </h3>
-                                    <p className="text-gray-500 dark:text-gray-400 mt-1">
-                                        {searchTerm ? "Попробуйте изменить запрос" : "Свяжите ваш GitHub аккаунт"}
-                                    </p>
-                                </div>
-                            ) : (
-                                <ul className="space-y-6">
-                                    {filteredRepositories.slice((repoPage - 1) * 10, repoPage * 10).map((repo, index) => (
-                                        <RepositoryItem
-                                            key={repo.name + index}
+                        <CardHeader className="space-y-0 p-4 sm:p-5">
+<RepositoryToolbar title="Репозитории" provider={activeProvider} onProvider={handleProvider} gitlabDisabled={!user.gitlab_username && gitlabRepositories.length===0} search={searchTerm} onSearch={handleSearch} total={repositories.length} matched={filteredRepositories.length} />
+</CardHeader>
+<CardContent className="min-w-0 px-3 pb-4 sm:px-5 sm:pb-5">
+{filteredRepositories.length===0?<RepositoryEmpty message={searchTerm.trim()?"Попробуйте изменить запрос":"У пользователя пока нет доступных репозиториев"}/>:<ul className="min-w-0 space-y-2.5">{filteredRepositories.slice((currentRepoPage-1)*repositoryPageSize,currentRepoPage*repositoryPageSize).map(repo=>(
+<RepositoryItem
+                                            key={activeProvider+"-"+(repo.externalId||repo.html_url)}
                                             repo={repo}
                                             user={user}
                                             provider={activeProvider}
                                             onDownload={handleDownload}
                                             downloadLoading={downloadLoading}
                                         />
-                                    ))}
-                                </ul>
-                            )}
-                            {filteredRepositories.length > 10 && (
-                                <div className="mt-6 flex justify-center gap-2">
-                                    <Button variant="outline" disabled={repoPage === 1} onClick={() => setRepoPage(page => page - 1)}>Назад</Button>
-                                    <span className="flex items-center text-sm text-muted-foreground">
-                                        {repoPage} / {Math.ceil(filteredRepositories.length / 10)}
-                                    </span>
-                                    <Button variant="outline" disabled={repoPage >= Math.ceil(filteredRepositories.length / 10)} onClick={() => setRepoPage(page => page + 1)}>Вперед</Button>
-                                </div>
-                            )}
-                        </CardContent>
+))}</ul>}
+<RepositoryPagination page={currentRepoPage} total={filteredRepositories.length} onChange={setRepoPage}/>
+</CardContent>
                     </Card>
                 </motion.div>
 
@@ -445,40 +385,15 @@ const RepositoryItem = ({ repo, user, provider, onDownload, downloadLoading }: {
             initial={{ opacity: 0, y: 10 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.3 }}
-            className="space-y-4"
+            className="min-w-0 space-y-2"
         >
             {/* Repository Header */}
-            <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 p-4 bg-gray-100 dark:bg-gray-800 rounded-lg">
-                <div className="flex-1 min-w-0">
-                    <a
-                        href={repo.html_url}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="text-lg font-semibold text-[#6E59A5] hover:underline truncate"
-                    >
-                        {repo.name}
-                    </a>
-                    <div className="flex items-center mt-1 space-x-4 text-sm text-gray-600 dark:text-gray-400">
-                        {repo.stargazers_count !== undefined && (
-                            <span className="flex items-center">
-                                <Star className="h-4 w-4 mr-1" /> {repo.stargazers_count}
-                            </span>
-                        )}
-                        {repo.forks_count !== undefined && (
-                            <span className="flex items-center">
-                                <GitFork className="h-4 w-4 mr-1" /> {repo.forks_count}
-                            </span>
-                        )}
-                        {repo.language && <span className="rounded-full bg-[#6E59A5]/10 px-2 py-0.5 text-[#6E59A5]">{repo.language}</span>}
-                    </div>
-                </div>
-                <div className="flex flex-wrap gap-2">
-                    {provider === "github" && !repo.guestPreview && (
-                        <>
+<RepositoryCardHeader repo={repo}>
+{provider==="github"&&!repo.guestPreview&&<>
                             <Button
                                 size="sm"
-                                variant={activeSection === "commits" ? "default" : "outline"}
-                                className="border-[#6E59A5] text-[#6E59A5] hover:bg-[#6E59A5]/10"
+                                variant={activeSection === "commits" ? "secondary" : "ghost"} aria-pressed={activeSection==="commits"}
+                                className="h-8 gap-1.5 px-2.5 text-xs"
                                 onClick={async () => {
                                     if (activeSection === "commits") {
                                         setActiveSection(null);
@@ -489,12 +404,12 @@ const RepositoryItem = ({ repo, user, provider, onDownload, downloadLoading }: {
                                     }
                                 }}
                             >
-                                {activeSection === "commits" ? "Скрыть коммиты" : "Коммиты"}
+                                <GitCommit className="h-4 w-4"/>{activeSection === "commits" ? "Закрыть коммиты" : "Коммиты"}
                             </Button>
                             <Button
                                 size="sm"
-                                variant={activeSection === "files" ? "default" : "outline"}
-                                className="border-[#6E59A5] text-[#6E59A5] hover:bg-[#6E59A5]/10"
+                                variant={activeSection === "files" ? "secondary" : "ghost"} aria-pressed={activeSection==="files"}
+                                className="h-8 gap-1.5 px-2.5 text-xs"
                                 onClick={async () => {
                                     if (activeSection === "files") {
                                         setActiveSection(null);
@@ -505,26 +420,24 @@ const RepositoryItem = ({ repo, user, provider, onDownload, downloadLoading }: {
                                     }
                                 }}
                             >
-                                {activeSection === "files" ? "Скрыть файлы" : "Файлы"}
+                                <FolderOpen className="h-4 w-4"/>{activeSection === "files" ? "Закрыть файлы" : "Файлы"}
                             </Button>
                             <Button
                                 size="sm"
-                                className="bg-[#6E59A5] hover:bg-[#5a4a8a]"
+                                variant="ghost" className="ml-auto h-8 gap-1.5 px-2.5 text-xs"
                                 onClick={() => onDownload(repo.name)}
                                 disabled={downloadLoading}
                             >
                                 {downloadLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : (
                                     <>
-                                        <Download className="h-4 w-4 mr-2" /> Скачать
+                                        <Download className="h-4 w-4" /> Скачать
                                     </>
                                 )}
                             </Button>
-                        </>
-                    )}
-                </div>
-            </div>
+                        </>}
+</RepositoryCardHeader>
 
-            {/* Commits Section */}
+{/* Commits Section */}
             {activeSection === "commits" && (
                 <motion.div
                     initial={{ opacity: 0, height: 0 }}
