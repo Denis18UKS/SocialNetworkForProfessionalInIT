@@ -1,3 +1,6 @@
+// GITUS_GUEST_PROFILE_FIX_V2
+import { Avatar, AvatarImage, AvatarFallback } from "@/components/ui/avatar";
+import { assetUrl } from "@/lib/settings";
 // GITUS_REPOSITORY_LIST_UI_V2
 import { RepositoryCardHeader, RepositoryToolbar, RepositoryEmpty, RepositoryPagination, filterRepositories, clampRepositoryPage, repositoryPageSize, type RepositoryVisibilityFilter } from "@/components/RepositoryListUI";
 import { GitCommit, FolderOpen } from "lucide-react";
@@ -252,23 +255,20 @@ const MyProfile = () => {
             <CardHeader className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
               <div className="flex items-center space-x-4">
                 <div className="relative">
-                  <img
-                    src={user.avatar ? `http://localhost:5000${user.avatar}` : "/placeholder.svg"}
-                    alt={`${user.username}'s avatar`}
-                    className="w-20 h-20 rounded-full object-cover border-4 border-[#6E59A5]/20"
-                  />
+                  <Avatar className="w-20 h-20 border-4 border-primary/20"><AvatarImage src={user.avatar?assetUrl(user.avatar):undefined} alt="" className="object-cover"/><AvatarFallback className="bg-primary/15 text-primary text-2xl font-semibold">{user.username.trim().charAt(0).toUpperCase()||"U"}</AvatarFallback></Avatar>
                 </div>
                 <div>
                   <CardTitle className="text-2xl">{user.username}</CardTitle>
+                  {user.user_tag&&<p className="text-sm text-muted-foreground">@{user.user_tag}</p>}
                   {user.guest&&<Link className="text-sm text-primary underline" to="/guest/account">Управление гостевой сессией / регистрация</Link>}
                   {user.guest&&<p className="text-xs text-muted-foreground">Временный гость{user.guest_github_username?" · GitHub: "+user.guest_github_username+" (не подтверждён)":""}</p>}
                   <CardDescription className="mt-1">
-                    {user.skills || "Навыки не указаны"}
+                    {(user.skills||"").split(/[,;\n]+/).map(x=>x.trim()).filter(x=>x&&!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(x)).join(", ") || "Навыки не указаны"}
                   </CardDescription>
                 </div>
               </div>
               <div className="flex flex-wrap gap-3">
-                <LiquidButton
+                {user.guest?<span title="Редактирование профиля недоступно в гостевом режиме"><Button disabled className="pointer-events-none" variant="outline">Редактировать профиль</Button></span>:<LiquidButton
                   text="Редактировать профиль"
                   color1="#9b87f5"
                   color2="#6E59A5"
@@ -276,7 +276,7 @@ const MyProfile = () => {
                   width={200}
                   height={45}
                   onClick={() => navigate("/profile/edit")}
-                />
+                />}
               </div>
             </CardHeader>
           </Card>
