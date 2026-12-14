@@ -1,0 +1,55 @@
+name: GITUS chat messages and replies verification
+on:
+  push:
+    branches: [GITUS]
+    paths:
+      - "src/pages/Chats.tsx"
+      - "src/pages/GroupChats.tsx"
+      - "src/components/ChatReply.tsx"
+      - "src/components/ChatMessageText.tsx"
+      - "src/lib/chat-emoji.mjs"
+      - "src/lib/chat-text.mjs"
+      - "backend/chat-replies.cjs"
+      - "deploy/*gitus-chat-reply*"
+      - "deploy/install-chat-emoji-assets.sh"
+      - ".github/workflows/gitus-chat-reply.yml"
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+      - name: Validate source and additive reply migration
+        run: |
+          bash -n deploy/update-gitus-chat-reply.sh
+          bash -n deploy/install-chat-emoji-assets.sh
+          node --check backend/server.js
+          node --check backend/stickers.js
+          node --check backend/chat-replies.cjs
+          node deploy/test-gitus-chat-reply.mjs
+          node deploy/apply-gitus-chat-reply.mjs
+          git diff --exit-code
+      - name: Install local SVG emoji set
+        run: bash deploy/install-chat-emoji-assets.sh
+      - name: Install dependencies
+        run: npm ci
+        env:
+          PUPPETEER_SKIP_DOWNLOAD: "true"
+      - name: Build website
+        run: npm run build
+        env:
+          VITE_API_URL: https://api.socialbird.ru
+      - name: Verify output
+        run: |
+          test -s dist/index.html
+          test -s dist/emoji/twemoji/1f602.svg
+          test -s dist/emoji-attribution.txt
+          grep -rlF '/emoji/twemoji/' dist/assets --include='*.js' >/dev/null
+          grep -rlF 'replyToId' dist/assets --include='*.js' >/dev/null

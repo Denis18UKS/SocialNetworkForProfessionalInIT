@@ -4,8 +4,12 @@ const ensureReplySchema = async (db) => {
   if (!schemas.has(db)) {
     const pending = (async () => {
       for (const table of ['messages','group_chat_messages']) {
-        try { await db.query('ALTER TABLE ' + table + ' ADD COLUMN reply_to_id BIGINT UNSIGNED NULL'); }
-        catch (error) { if (error.code !== 'ER_DUP_FIELDNAME') throw error; }
+        for (const [column,definition] of [['reply_to_id','BIGINT UNSIGNED NULL'],['is_deleted','BOOLEAN NOT NULL DEFAULT FALSE']]) {
+          const [existing] = await db.query('SHOW COLUMNS FROM '+table+' LIKE ?', [column]);
+          if (existing.length) continue;
+          try { await db.query('ALTER TABLE '+table+' ADD COLUMN '+column+' '+definition); }
+          catch (error) { if (error.code !== 'ER_DUP_FIELDNAME') throw error; }
+        }
       }
     })();
     schemas.set(db, pending);

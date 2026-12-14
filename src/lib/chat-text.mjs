@@ -1,4 +1,4 @@
-const HTTP_URL_PATTERN = /https?:\/\/[^\s<>"']+/gi;
+const HTTP_URL_PATTERN = /(?:https?:\/\/|\bwww\.)[^\s<>"']+/gi;
 const TRAILING_URL_PUNCTUATION = /[.,!?;:]+$/;
 
 export const splitChatText = (input = '') => {
