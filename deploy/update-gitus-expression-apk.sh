@@ -32,8 +32,11 @@ echo "[1/4] Retrieve verified TEST artifact, not stable release"
 if [[ $# -eq 1 ]]; then
  unzip -j "$1" 'SocialBIRD-Android-LiveKit-TEST.apk' 'SHA256SUMS.txt' 'INSTALL.txt' -d "$artifact"
 else
- command -v gh >/dev/null || { echo "Provide downloaded artifact ZIP as first argument, or install/authenticate gh"; exit 1; }
- gh run download 49385107894 -R Denis18UKS/SocialNetworkForProfessionalInIT -n SocialBIRD-GITUS-LiveKit-Push -D "$artifact"
+ # Public, separate prerelease of the exact verified GitHub Actions artifact.
+ base=https://github.com/Denis18UKS/SocialNetworkForProfessionalInIT/releases/download/android-livekit-test-49385107894
+ for asset in SocialBIRD-Android-LiveKit-TEST.apk SHA256SUMS.txt INSTALL.txt; do
+  curl -fL --retry 3 --connect-timeout 15 --max-time 180 "$base/$asset" -o "$artifact/$asset"
+ done
 fi
 apk=SocialBIRD-Android-LiveKit-TEST.apk
 test -s "$artifact/$apk"
