@@ -10,6 +10,7 @@ const id=v=>Number.isSafeInteger(Number(v))&&Number(v)>0;
 const fail=(status,message)=>{throw Object.assign(Error(message),{status});};
 const integer=(v,min,max)=>Number.isInteger(v)&&v>=min&&v<=max;
 const nick=v=>typeof v==='string'?v.normalize('NFKC').trim():'';
+const proxyShared=req=>['127.0.0.1','::1','::ffff:127.0.0.1'].includes(String(req.ip||''));
 const githubName=v=>typeof v==='string'?v.trim():'';
 const publicGithub=v=>/^[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,37}[a-zA-Z0-9])?$/.test(v)&&!v.includes('--');
 const limits={requestPerMinute:180,messagesPerMinute:20,messagesPerDay:150,friendsPerDay:5,forumPerDay:5,callsPerHour:5,uploadBytes:5*1024*1024,uploadDailyBytes:20*1024*1024};
@@ -148,7 +149,7 @@ function createPlatformGuests({app,db,bcrypt,transporter,axios,wss}){
  }
  function routes(){
   app.post('/guest/invite/check',wrap(async(req,res)=>{
-   await rate('ip:'+req.ip,'invite-check',60,40);
+   await rate('ip:'+req.ip,'invite-check',60,proxyShared(req)?300:40);
    if(!key(req.body?.token))fail(404,'Приглашение недействительно.');
    const [[i]]=await db.query('SELECT label,expires,session_seconds,max_uses,used,revoked FROM sb_guest_invites WHERE token_hash=?',[hash(req.body?.token)]);
    if(!i||Number(i.revoked)||Number(i.expires)<=now()||Number(i.used)>=Number(i.max_uses))fail(404,'Приглашение истекло, отозвано или исчерпано.');
@@ -156,11 +157,12 @@ function createPlatformGuests({app,db,bcrypt,transporter,axios,wss}){
   }));
   app.post('/guest/activate',wrap(async(req,res)=>{
    if(req.body?.acceptRules!==true)fail(400,'Подтвердите правила использования платформы.');
-   await rate('ip:'+req.ip,'activate',3600,12);await rate('all','activate',60,30);
+   await rate('ip:'+req.ip,'activate',3600,proxyShared(req)?300:12);await rate('all','activate',60,30);
    const token=req.body?.token,n=nick(req.body?.nickname),gh=githubName(req.body?.github);
    if(!key(token)||n.length<2||n.length>32||!/^[\p{L}\p{N}_. -]+$/u.test(n)||gh&&!publicGithub(gh))fail(400,'Ник: 2–32 символа. GitHub username необязателен.');
    const [[candidate]]=await db.query('SELECT id FROM sb_guest_invites WHERE token_hash=? AND revoked=0 AND expires>? AND used<max_uses',[hash(token),now()]);
    if(!candidate)fail(404,'Приглашение недействительно.');
+   await rate('invite:'+candidate.id,'activate',60,30);
    const sid=random(),suffix=crypto.randomBytes(5).toString('hex'),username=n+' (гость) '+suffix.slice(0,6),email='g-'+suffix+'@guest.invalid';
    const password=await bcrypt.hash(random(),10);
    const conn=await db.getConnection();let uid,expires;
