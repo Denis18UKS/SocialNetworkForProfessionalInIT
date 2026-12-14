@@ -1,3 +1,4 @@
+// GITUS_PLATFORM_GUEST_PROFILE_V1
 // GITUS_REPO_VISIBILITY_V1
 import React, { useState, useEffect } from "react";
 import { useParams } from "react-router-dom";
@@ -12,6 +13,7 @@ import { ru } from "date-fns/locale";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 
 interface Repository {
+  guestPreview?: boolean;
     name: string;
     html_url: string;
     stargazers_count?: number;
@@ -20,6 +22,8 @@ interface Repository {
 }
 
 interface User {
+  guest?: boolean;
+  guest_github_username?: string|null;
     username: string;
     user_tag?: string | null;
     skills: string;
@@ -216,6 +220,7 @@ const UserProfilePage = () => {
                                 </div>
                                 <div>
                                     <CardTitle className="text-2xl">{user.username}</CardTitle>
+                  {user.guest&&<p className="text-xs text-muted-foreground">Временный гость{user.guest_github_username?" · GitHub: "+user.guest_github_username+" (не подтверждён)":""}</p>}
                                     <CardDescription className="mt-1">
                                         {user.skills || "Навыки не указаны"}
                                     </CardDescription>
@@ -468,7 +473,7 @@ const RepositoryItem = ({ repo, user, provider, onDownload, downloadLoading }: {
                     </div>
                 </div>
                 <div className="flex flex-wrap gap-2">
-                    {provider === "github" && (
+                    {provider === "github" && !repo.guestPreview && (
                         <>
                             <Button
                                 size="sm"
