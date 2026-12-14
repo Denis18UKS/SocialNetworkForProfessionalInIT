@@ -1,3 +1,4 @@
+// GITUS_COMMUNITY_UI_V1
 import React, { useState, useEffect } from 'react';
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -31,7 +32,6 @@ const Forum = () => {
     const { toast } = useToast();
     const { isAuthenticated } = useAuth();
     const token = localStorage.getItem('token');
-    const userId = localStorage.getItem('userId');
     const navigate = useNavigate();
 
     const getUserFromToken = () => {
@@ -74,15 +74,15 @@ const Forum = () => {
     const canResolveQuestion = (question: Question) =>
         question.status !== 'решён' &&
         isAuthenticated &&
-        currentUser &&
-        (currentUser.role === 'admin' || currentUser.id === question.user_id);
+        currentUser && currentUser.role !== 'guest' &&
+        (currentUser.role === 'admin' || Number(currentUser.id) === Number(question.user_id));
 
     const canDeleteQuestion = () => isAuthenticated && currentUser?.role === 'admin';
 
     const fetchQuestions = async () => {
         try {
             const response = await fetch('http://localhost:5000/forums');
-            if (!response.ok) throw new Error(`HTTP error: ${response.status}`);
+            if (!response.ok) { const data=await response.json().catch(()=>null); throw new Error(data?.message || (response.status===401?"Сессия истекла. Войдите снова.":response.status===429?"Лимит публикаций достигнут. Попробуйте позже.": "Не удалось выполнить запрос ("+response.status+")")); }
             const data = await response.json();
             setQuestions(data);
         } catch (error) {
@@ -114,16 +114,6 @@ const Forum = () => {
             return;
         }
 
-        const currentUserId = userId || currentUser?.id?.toString();
-        if (!currentUserId) {
-            toast({
-                title: "Ошибка",
-                description: "Не удалось идентифицировать пользователя",
-                variant: "destructive"
-            });
-            return;
-        }
-
         try {
             const response = await fetch('http://localhost:5000/forums', {
                 method: 'POST',
@@ -134,11 +124,11 @@ const Forum = () => {
                 body: JSON.stringify({
                     title: newQuestion.title,
                     description: newQuestion.description,
-                    user_id: currentUserId,
+
                 }),
             });
 
-            if (!response.ok) throw new Error(`HTTP error: ${response.status}`);
+            if (!response.ok) { const data=await response.json().catch(()=>null); throw new Error(data?.message || (response.status===401?"Сессия истекла. Войдите снова.":response.status===429?"Лимит публикаций достигнут. Попробуйте позже.": "Не удалось выполнить запрос ("+response.status+")")); }
 
             const newQuestionFromDB = await response.json();
             setQuestions(prev => [...prev, newQuestionFromDB]);
@@ -177,7 +167,7 @@ const Forum = () => {
                 body: JSON.stringify({ status: 'решён' }),
             });
 
-            if (!response.ok) throw new Error(`HTTP error: ${response.status}`);
+            if (!response.ok) { const data=await response.json().catch(()=>null); throw new Error(data?.message || (response.status===401?"Сессия истекла. Войдите снова.":response.status===429?"Лимит публикаций достигнут. Попробуйте позже.": "Не удалось выполнить запрос ("+response.status+")")); }
 
             setQuestions(prev =>
                 prev.map(q =>
@@ -231,7 +221,7 @@ const Forum = () => {
     return (
         <div className="min-h-full bg-gray-50 p-0 dark:bg-gray-900 sm:p-2 lg:p-4">
             <div className="max-w-6xl mx-auto space-y-6">
-                <div className="flex items-center justify-between">
+                <div className="flex flex-wrap items-center justify-between gap-3">
                     <Button
                         variant="ghost"
                         onClick={() => navigate(-1)}
@@ -253,88 +243,16 @@ const Forum = () => {
                     </Button>
                 </div>
 
-                <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
-                    {questions.map((q) => (
-                        <motion.div
-                            key={q.id}
-                            initial={{ opacity: 0, y: 20 }}
-                            animate={{ opacity: 1, y: 0 }}
-                            transition={{ duration: 0.3 }}
-                        >
-                            <Card 
-                                className="h-full flex flex-col hover:shadow-lg transition-shadow cursor-pointer"
-                                onClick={() => setSelectedQuestion(q)}
-                            >
-                                <CardHeader>
-                                    <div className="flex justify-between items-start">
-                                        <CardTitle className="text-lg line-clamp-2">
-                                            {q.title}
-                                        </CardTitle>
-                                        <Badge
-                                            variant={q.status === 'решён' ? 'default' : 'outline'}
-                                            className={`ml-2 ${q.status === 'решён'
-                                                ? 'bg-green-100 text-green-800 dark:bg-green-900/50 dark:text-green-200'
-                                                : ''
-                                                }`}
-                                        >
-                                            {q.status}
-                                        </Badge>
-                                    </div>
-                                </CardHeader>
-                                <CardContent className="flex-grow">
-                                    <div className="mb-4 line-clamp-3 text-gray-600 dark:text-gray-300">
-                                        {textWithoutCodeBlocks(q.description) || q.description}
-                                    </div>
-                                    <div className="text-sm text-gray-500 dark:text-gray-400">
-                                        <p>Автор: {q.user || 'Аноним'}</p>
-                                        <p>Дата: {new Date(q.created_at).toLocaleDateString()}</p>
-                                    </div>
-                                </CardContent>
-                                <div className="px-6 pb-4 flex gap-2">
-                                    <Button
-                                        size="sm"
-                                        onClick={(e) => {
-                                            e.stopPropagation();
-                                            navigate(`/forums/${q.id}/answers`);
-                                        }}
-                                    >
-                                        Посмотреть ответы
-                                    </Button>
-                                    {canResolveQuestion(q) && (
-                                        <Button
-                                            size="sm"
-                                            variant="outline"
-                                            onClick={(e) => {
-                                                e.stopPropagation();
-                                                handleCloseQuestion(q.id);
-                                            }}
-                                            className="gap-1"
-                                        >
-                                            <Check className="w-4 h-4" />
-                                            Пометить как решённый
-                                        </Button>
-                                    )}
-                                    {canDeleteQuestion() && (
-                                        <Button
-                                            size="sm"
-                                            variant="destructive"
-                                            onClick={(e) => {
-                                                e.stopPropagation();
-                                                handleDeleteQuestion(q.id);
-                                            }}
-                                            className="gap-1"
-                                        >
-                                            <Trash2 className="w-4 h-4" />
-                                            Удалить
-                                        </Button>
-                                    )}
-                                </div>
-                            </Card>
-                        </motion.div>
-                    ))}
-                </div>
+                <div className="space-y-2.5">
+{questions.length===0&&<div className="rounded-xl border border-dashed border-border p-8 text-center text-sm text-muted-foreground">Пока нет вопросов. Создайте первый вопрос.</div>}
+{questions.map(q=>(<motion.article key={q.id} initial={{opacity:0,y:6}} animate={{opacity:1,y:0}} className="min-w-0 rounded-xl border border-border/80 bg-card transition-colors hover:border-primary/30">
+<div className="flex items-start gap-3 p-3 sm:p-4"><div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-border bg-muted/40 text-muted-foreground"><MessageSquare className="h-[18px] w-[18px]"/></div>
+<div className="min-w-0 flex-1"><div className="flex flex-wrap items-start gap-x-3 gap-y-1"><button type="button" onClick={()=>setSelectedQuestion(q)} className="min-w-0 flex-1 break-words text-left text-base font-semibold text-foreground hover:text-primary hover:underline">{q.title}</button><Badge variant="outline" className={q.status==="решён"?"shrink-0 border-emerald-500/30 text-emerald-500":"shrink-0 border-primary/30 text-primary"}>{q.status==="решён"?"Решён":"Открыт"}</Badge></div>
+<p className="mt-1 line-clamp-2 whitespace-pre-wrap break-words text-sm text-muted-foreground">{textWithoutCodeBlocks(q.description)||q.description}</p><div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-muted-foreground"><span className="flex h-6 w-6 items-center justify-center rounded-full bg-primary/15 font-semibold text-primary">{(q.user||"А").charAt(0).toUpperCase()}</span><span className="font-medium text-foreground">{q.user||"Аноним"}</span><span>·</span><time>{new Date(q.created_at).toLocaleDateString("ru-RU")}</time></div></div></div>
+<div className="flex flex-wrap items-center gap-1 border-t border-border/60 px-2 py-1.5 sm:px-3"><Button size="sm" variant="ghost" className="h-8 gap-1.5 px-2.5 text-xs" onClick={()=>setSelectedQuestion(q)}>Открыть вопрос</Button><Button size="sm" variant="secondary" className="h-8 gap-1.5 px-2.5 text-xs" onClick={()=>navigate("/forums/"+q.id+"/answers")}><MessageSquare className="h-4 w-4"/>Ответы</Button><div className="ml-auto flex flex-wrap gap-1">
+{canResolveQuestion(q)&&<Button size="sm" variant="ghost" className="h-8 gap-1.5 px-2.5 text-xs" onClick={()=>handleCloseQuestion(q.id)}><Check className="h-4 w-4"/>Решён</Button>}{canDeleteQuestion()&&<Button size="sm" variant="ghost" className="h-8 gap-1.5 px-2.5 text-xs text-muted-foreground hover:text-destructive" onClick={()=>handleDeleteQuestion(q.id)}><Trash2 className="h-4 w-4"/>Удалить</Button>}</div></div></motion.article>))}</div>
 
-                {/* Модальное окно просмотра вопроса */}
+{/* Модальное окно просмотра вопроса */}
                 <Dialog open={!!selectedQuestion} onOpenChange={(open) => !open && setSelectedQuestion(null)}>
                     <DialogContent className="sm:max-w-[800px] max-h-[90vh] overflow-y-auto">
                         <DialogHeader>
