@@ -216,6 +216,10 @@ ipcMain.handle('admin:export-download', async (_e,id) => {
   }finally{clearTimeout(timer);await fs.promises.rm(tmp,{force:true}).catch(()=>{});}
 });
 
+ipcMain.handle('admin:guest-invites', () => request('/admin/desktop/guest-invites',{token:requireDesktopSession()}));
+ipcMain.handle('admin:guest-create', (_e,p) => request('/admin/desktop/guest-invites',{method:'POST',token:requireDesktopSession(),body:{label:p?.label,hours:p?.hours,sessionHours:p?.sessionHours,maxUses:p?.maxUses}}));
+ipcMain.handle('admin:guest-revoke-invite', (_e,id) => {if(!/^[a-f0-9-]{36}$/.test(String(id)))throw Error('Некорректная ссылка');return request('/admin/desktop/guest-invites/'+id,{method:'DELETE',token:requireDesktopSession()});});
+ipcMain.handle('admin:guest-revoke-user', (_e,id) => {if(!Number.isSafeInteger(Number(id))||Number(id)<=0)throw Error('Некорректный ID');return request('/admin/desktop/guest-accounts/'+Number(id),{method:'DELETE',token:requireDesktopSession()});});
 ipcMain.handle('admin:stats', () => request('/admin/desktop/stats', { token: requireDesktopSession() }));
 ipcMain.handle('admin:users', async (_event, query) => {
   const users = await request(`/admin/v2/users?search=${encodeURIComponent(String(query || ''))}`, { token: requireDesktopSession() });
