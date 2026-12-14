@@ -70,9 +70,17 @@ const sub={endpoint:'https://fcm.googleapis.com/fcm/send/test-only',keys:{p256dh
   await req('post','/livekit/calls/:id/leave',3,{},id);
  });
  await test('expired invite is never dispatched',async()=>{
-  const n=nativeEvents.length,w=webEvents.length;
-  await push.dispatch('CALL_INVITE',{id:crypto.randomUUID(),created:Date.now()-61000,host:1,participants:[users[0]],kind:'voice',chatId:12},[2]);
-  assert.equal(nativeEvents.length,n);assert.equal(webEvents.length,w);
+  // Other calls may still be delivering asynchronous hangups. Identify only this invite.
+  const expiredId=crypto.randomUUID();
+  await push.dispatch('CALL_INVITE',{id:expiredId,created:Date.now()-61000,host:1,participants:[users[0]],kind:'voice',chatId:12},[2]);
+  assert.equal(nativeEvents.filter(e=>e.data?.callId===expiredId).length,0);
+  assert.equal(webEvents.filter(e=>e.payload?.callId===expiredId).length,0);
+ });
+ await test('fresh invite still reaches both transports after expiry check',async()=>{
+  const freshId=crypto.randomUUID();
+  await push.dispatch('CALL_INVITE',{id:freshId,created:Date.now(),host:1,participants:[users[0]],kind:'voice',chatId:12,mode:'private'},[2]);
+  assert.equal(nativeEvents.filter(e=>e.data?.callId===freshId&&e.type==='CALL_INVITE').length,1);
+  assert.equal(webEvents.filter(e=>e.payload?.callId===freshId&&e.payload.type==='sb-livekit-invite').length,1);
  });
  console.log(passed+' LiveKit push mock tests passed');
  }finally{live.close();}})().catch(e=>{console.error(e);process.exitCode=1;});
