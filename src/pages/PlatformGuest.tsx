@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { useAuth } from "@/pages/AuthContext";
+import { ITBirdRules } from "./Login";
 import { apiUrl } from "@/lib/settings";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -18,7 +19,7 @@ const date=(v:number)=>new Date(v*1000).toLocaleString("ru-RU");
 export default function PlatformGuestEntry(){
  const location=useLocation(),navigate=useNavigate(),{login,logout}=useAuth();
  const invite=location.hash.slice(1);
- const [info,setInfo]=useState<Invite|null>(null),[nickname,setNickname]=useState(""),[github,setGithub]=useState(""),[busy,setBusy]=useState(false),[error,setError]=useState("");
+ const [info,setInfo]=useState<Invite|null>(null),[nickname,setNickname]=useState(""),[github,setGithub]=useState(""),[busy,setBusy]=useState(false),[error,setError]=useState(""),[accepted,setAccepted]=useState(false);
  const loggedIn=!!localStorage.getItem("token");
  useEffect(()=>{
   let active=true;setInfo(null);setError("");
@@ -27,10 +28,10 @@ export default function PlatformGuestEntry(){
   return()=>{active=false;};
  },[invite]);
  const join=async()=>{
-  if(!info||busy||loggedIn)return;
+  if(!info||busy||loggedIn||!accepted)return;
   setBusy(true);setError("");
   try{
-   const data=await request("/guest/activate",{token:invite,nickname:nickname.trim(),github:github.trim()});
+   const data=await request("/guest/activate",{token:invite,nickname:nickname.trim(),github:github.trim(),acceptRules:accepted});
    login(data.token,"guest");navigate("/profile",{replace:true});
   }catch(e){setError(e instanceof Error?e.message:String(e));}finally{setBusy(false);}
  };
@@ -41,7 +42,8 @@ export default function PlatformGuestEntry(){
    <label className="block text-sm" htmlFor="guest-github">GitHub username (необязательно)</label><Input id="guest-github" value={github} onChange={e=>setGithub(e.target.value)} maxLength={39} autoComplete="off"/>
    <p className="text-xs text-muted-foreground">Публичные репозитории отображаются для ознакомления. Владение аккаунтом GitHub не подтверждается. Почта и пароль для входа не нужны.</p>
    <p className="text-sm">Ссылка действует до {date(info.expiresAt)}. Сессия — до {Math.floor(info.sessionSeconds/3600)} ч, не дольше срока ссылки.</p>
-   <Button className="w-full" disabled={busy||nickname.trim().length<2} type="submit">{busy?"Подключение…":"Войти как гость"}</Button>
+   <details className="rounded-lg border p-3 text-sm"><summary className="cursor-pointer">Правила использования SocialBird</summary><div className="mt-3"><ITBirdRules /></div></details><label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={accepted} onChange={e=>setAccepted(e.target.checked)} required/>Я ознакомился с правилами и принимаю их</label>
+   <Button className="w-full" disabled={busy||!accepted||nickname.trim().length<2} type="submit">{busy?"Подключение…":"Войти как гость"}</Button>
   </form>:!error?<p>Проверяем приглашение…</p>:null}
  </CardContent></Card>;
 }
