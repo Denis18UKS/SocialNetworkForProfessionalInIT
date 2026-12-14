@@ -84,6 +84,8 @@
             android:exported="false"
             android:foregroundServiceType="mediaProjection" />
 
+        <receiver android:name=".LiveKitNotificationActionReceiver" android:exported="false" />
+
         <receiver
             android:name=".BootReceiver"
             android:enabled="true"
