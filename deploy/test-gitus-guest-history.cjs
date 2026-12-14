@@ -1,0 +1,10 @@
+const assert=require('node:assert/strict');
+const {pack,unpack,remapUser,tableInfo}=require('../backend/guest-history.cjs');
+const secret='test-key-not-production';
+const payload={version:1,guestId:23,dialogs:[{scope:'personal',chatId:3,peerId:7,messages:[{id:4,message:'hello'}]}]};
+const envelope=pack(payload,secret);assert.deepEqual(unpack(envelope,secret),payload);
+assert.throws(()=>unpack({...envelope,body:envelope.body.replace('hello','tampered')},secret));
+assert.throws(()=>unpack(envelope,'different-key'));
+assert.equal(remapUser(23,23,55),55);assert.equal(remapUser(7,23,55),7);assert.equal(remapUser(null,23,55),null);
+assert.throws(()=>tableInfo('invalid'));
+console.log('Guest archive integrity tests passed');
