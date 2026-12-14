@@ -1668,150 +1668,9 @@ app.get("/friends", async (req, res) => {
 });
 
 // APP_FIX: remove-friend-route
-app.delete('/friends/:friendId', verifyToken, async (req, res) => {
-    const userId = Number(req.user.id);
-    const friendId = Number(req.params.friendId);
+// GITUS_COMMUNITY_ACTIONS_V1
+require("./community-actions.cjs").installCommunityActions({app,db,verifyToken,notifyClients});
 
-    if (!friendId || friendId === userId) {
-        return res.status(400).json({ message: 'Некорректный пользователь' });
-    }
-
-    try {
-        const [result] = await db.query(
-            `DELETE FROM friends
-             WHERE status = 'accepted'
-               AND ((user_id = ? AND friend_id = ?) OR (user_id = ? AND friend_id = ?))`,
-            [userId, friendId, friendId, userId]
-        );
-
-        if (result.affectedRows === 0) {
-            return res.status(404).json({ message: 'Дружба не найдена' });
-        }
-
-        notifyClients({
-            type: 'FRIENDSHIP_CHANGED',
-            data: { targetIds: [userId, friendId], userId, friendId, status: 'none' },
-        });
-        res.json({ message: 'Пользователь удален из друзей', friendshipStatus: 'none' });
-    } catch (error) {
-        console.error('Ошибка при удалении из друзей:', error);
-        res.status(500).json({ message: 'Ошибка сервера' });
-    }
-});
-
-// Получение заявки в друзья
-app.get('/friend-requests', async (req, res) => {
-    const token = req.headers.authorization?.split(" ")[1];
-    if (!token) {
-        return res.status(401).json({ message: "Необходима авторизация" });
-    }
-
-    try {
-        const decoded = jwt.verify(token, process.env.JWT_SECRET);
-        const userId = decoded.id;
-
-        // Получаем только заявки на добавление в друзья (статус "pending")
-        const [requests] = await db.query(
-            `SELECT 
-                f.user_id, f.friend_id, f.status,
-                u1.username AS user_name, u2.avatar AS avatar, u2.username AS friend_name
-            FROM friends f
-            JOIN users u1 ON f.user_id = u1.id
-            JOIN users u2 ON f.friend_id = u2.id
-            WHERE f.friend_id = ? AND f.status = 'pending'`,
-            [userId]
-        );
-
-
-
-        res.json(requests);
-    } catch (error) {
-        console.error(error);
-        res.status(500).json({ error: 'Ошибка сервера' });
-    }
-});
-
-
-// Принятие заявки в друзья
-app.patch("/friend-requests/accept/:friendId", async (req, res) => {
-    const token = req.headers.authorization?.split(" ")[1];
-    if (!token) {
-        return res.status(401).json({ message: "Необходима авторизация" });
-    }
-
-    try {
-        const decoded = jwt.verify(token, process.env.JWT_SECRET);
-        const userId = decoded.id;
-        const friendId = req.params.friendId;
-
-        if (!friendId) {
-            return res.status(400).json({ message: "Не указан ID друга" });
-        }
-
-        // Обновляем статус на "accepted"
-        const [result] = await db.query(
-            "UPDATE friends SET status = 'accepted' WHERE status = 'pending' AND ((user_id = ? AND friend_id = ?) OR (user_id = ? AND friend_id = ?))",
-            [userId, friendId, friendId, userId]
-        );
-
-        if (result.affectedRows === 0) {
-            return res.status(404).json({ message: "Заявка не найдена" });
-        }
-
-        // APP_FIX: friend-accept-notification
-        notifyClients({
-            type: 'FRIENDSHIP_CHANGED',
-            data: {
-                targetIds: [Number(userId), Number(friendId)],
-                userId: Number(userId),
-                friendId: Number(friendId),
-                status: 'accepted',
-            },
-        });
-
-        res.json({ message: "Заявка принята", friendshipStatus: 'accepted' });
-
-    } catch (error) {
-        console.error("Ошибка при принятии заявки:", error);
-        res.status(500).json({ message: "Ошибка сервера" });
-    }
-});
-
-// Отклонение заявки в друзья
-app.patch("/friend-requests/reject/:friendId", async (req, res) => {
-    const token = req.headers.authorization?.split(" ")[1];
-    if (!token) {
-        return res.status(401).json({ message: "Необходима авторизация" });
-    }
-
-    try {
-        const decoded = jwt.verify(token, process.env.JWT_SECRET);
-        const userId = decoded.id;
-        const friendId = req.params.friendId;
-
-        if (!friendId) {
-            return res.status(400).json({ message: "Не указан ID друга" });
-        }
-
-        // Удаляем запись о заявке
-        const [result] = await db.query(
-            "DELETE FROM friends WHERE user_id = ? AND friend_id = ? OR user_id = ? AND friend_id = ?",
-            [userId, friendId, friendId, userId]
-        );
-
-        if (result.affectedRows === 0) {
-            return res.status(404).json({ message: "Заявка не найдена" });
-        }
-
-        res.json({ message: "Заявка отклонена" });
-
-    } catch (error) {
-        console.error("Ошибка при отклонении заявки:", error);
-        res.status(500).json({ message: "Ошибка сервера" });
-    }
-});
-
-// Получение чата
 app.get('/chats', verifyToken, async (req, res) => {
     const { id } = req.user;
     try {
@@ -3857,7 +3716,7 @@ app.get("/forums/:id/answers", async (req, res) => {
     const { id } = req.params;
     try {
         const [answers] = await db.query(`
-            SELECT a.id, a.answer, a.created_at, u.username AS user
+            SELECT a.id, a.user_id, a.answer, a.created_at, u.username AS user
             FROM forum_answers a
             JOIN users u ON a.user_id = u.id
             WHERE a.forum_id = ?
@@ -4051,7 +3910,7 @@ app.post("/answers/:answerId/comments", verifyToken, async (req, res) => {
         );
 
         const [newComment] = await db.query(`
-            SELECT c.id, c.comment, c.created_at, u.username AS user
+            SELECT c.id, c.user_id, c.comment, c.created_at, u.username AS user
             FROM forum_answer_comments c
             JOIN users u ON c.user_id = u.id
             WHERE c.id = ?
