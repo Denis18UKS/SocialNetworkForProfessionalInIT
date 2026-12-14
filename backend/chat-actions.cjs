@@ -130,7 +130,19 @@ const registerChatActions=({app,db,verifyToken,notifyClients,getChatParticipants
  app.delete('/chat-actions/reaction-library/:id',verifyToken,route(async(req,res,uid)=>{
   const [out]=await db.query('UPDATE chat_custom_reactions SET active=0 WHERE id=? AND owner_id=?',[positive(req.params.id),uid]);if(!out.affectedRows)throw fail(404,'Реакция не найдена');res.json({ok:true});
  }));
- // Image contains no owner data. IDs are intentionally public so existing message reactions render on every device.
- app.get('/chat-actions/reaction-image/:id',async(req,res)=>{try{await ensure();const [rows]=await db.query('SELECT mime,image FROM chat_custom_reactions WHERE id=?',[positive(req.params.id)]);if(!rows.length)return res.sendStatus(404);res.set({'Content-Type':rows[0].mime,'X-Content-Type-Options':'nosniff','Cache-Control':'public,max-age=86400','Content-Security-Policy':"default-src 'none'; sandbox"});res.send(rows[0].image);}catch(e){res.sendStatus(e.status||500);}});
+ // Private/group images are available only to owners, eligible library users,
+ // or members who can see a message on which that reaction was used.
+ app.get('/chat-actions/reaction-image/:id',verifyToken,route(async(req,res,uid)=>{
+  const rid=positive(req.params.id),key='c:'+rid;
+  const [rows]=await db.query('SELECT id,owner_id,mime,image,visibility,group_id,active FROM chat_custom_reactions WHERE id=?',[rid]);const row=rows[0];if(!row)throw fail(404,'Реакция не найдена');
+  let allowed=Number(row.owner_id)===uid||(Number(row.active)&&row.visibility==='public');
+  if(!allowed&&Number(row.active)&&row.visibility==='group'){const [members]=await db.query('SELECT 1 FROM group_chat_members WHERE group_chat_id=? AND user_id=?',[row.group_id,uid]);allowed=members.length>0;}
+  if(!allowed){
+   const [p]=await db.query("SELECT 1 FROM chat_message_reactions r JOIN messages m ON m.id=r.message_id AND m.chat_id=r.chat_id JOIN chats c ON c.id=m.chat_id LEFT JOIN chat_clears cc ON cc.chat_id=m.chat_id AND cc.user_id=? WHERE r.scope='personal' AND r.reaction_key=? AND (c.user_id_1=? OR c.user_id_2=?) AND COALESCE(m.is_deleted,0)=0 AND (cc.cleared_at IS NULL OR m.created_at>cc.cleared_at) LIMIT 1",[uid,key,uid,uid]);
+   const [g]=await db.query("SELECT 1 FROM chat_message_reactions r JOIN group_chat_messages m ON m.id=r.message_id AND m.group_chat_id=r.chat_id JOIN group_chat_members gm ON gm.group_chat_id=m.group_chat_id AND gm.user_id=? LEFT JOIN group_chat_clears cc ON cc.group_chat_id=m.group_chat_id AND cc.user_id=? WHERE r.scope='group' AND r.reaction_key=? AND COALESCE(m.is_deleted,0)=0 AND (cc.cleared_at IS NULL OR m.created_at>cc.cleared_at) LIMIT 1",[uid,uid,key]);allowed=p.length>0||g.length>0;
+  }
+  if(!allowed)throw fail(404,'Реакция недоступна');
+  res.set({'Content-Type':row.mime,'X-Content-Type-Options':'nosniff','Cache-Control':'private,no-store','Content-Security-Policy':"default-src 'none'; sandbox"});res.send(row.image);
+ }));
 };
 module.exports={registerChatActions,isUnicodeReaction,forwardContent,scopeInfo};

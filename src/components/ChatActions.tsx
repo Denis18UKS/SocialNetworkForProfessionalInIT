@@ -12,9 +12,11 @@ type Msg={id:number;user_id:number;message?:string;is_deleted?:boolean|number;st
 type Menu={message:Msg;x:number;y:number};
 const readKeys=(key:string,fallback:string[])=>{try{const a=JSON.parse(localStorage.getItem(key)||"null");return Array.isArray(a)?a.filter(x=>typeof x==="string").slice(0,60):fallback;}catch{return fallback;}};
 function ReactionIcon({value,name}:{value:string;name?:string|null}){
- const [failed,setFailed]=useState(false);
- if(failed)return <span>{value.startsWith("c:")?name||"✦":value}</span>;
- return <img alt={name||value} src={value.startsWith("c:")?reactionImageUrl(value):"/emoji/twemoji/"+emojiCode(value)+".svg"} className="inline-block h-5 w-5 shrink-0 object-contain" onError={()=>setFailed(true)} draggable={false}/>;
+ const custom=value.startsWith("c:");
+ const [failed,setFailed]=useState(false),[blob,setBlob]=useState("");
+ useEffect(()=>{setFailed(false);setBlob("");if(!custom)return;let active=true,url="";const controller=new AbortController();fetch(reactionImageUrl(value),{headers:{Authorization:"Bearer "+localStorage.getItem("token")},signal:controller.signal}).then(r=>{if(!r.ok)throw Error("image");return r.blob();}).then(data=>{if(!active)return;url=URL.createObjectURL(data);setBlob(url);}).catch(()=>{if(active)setFailed(true);});return()=>{active=false;controller.abort();if(url)URL.revokeObjectURL(url);};},[value,custom]);
+ if(failed||(custom&&!blob))return <span>{custom?name||"✦":value}</span>;
+ return <img alt={name||value} src={custom?blob:"/emoji/twemoji/"+emojiCode(value)+".svg"} className="inline-block h-5 w-5 shrink-0 object-contain" onError={()=>setFailed(true)} draggable={false}/>;
 }
 function Modal({title,onClose,children}:{title:string;onClose:()=>void;children:ReactNode}){
  return createPortal(<div className="fixed inset-0 z-[2147483010] flex items-center justify-center bg-black/50 p-3" onClick={onClose}><section role="dialog" aria-modal="true" className="max-h-[90dvh] w-full max-w-lg overflow-auto rounded-2xl border border-border bg-background p-4 text-foreground shadow-xl" onClick={e=>e.stopPropagation()}><div className="mb-4 flex items-center justify-between"><h2 className="text-lg font-semibold">{title}</h2><button aria-label="Закрыть" onClick={onClose}><X className="h-5 w-5"/></button></div>{children}</section></div>,document.body);
