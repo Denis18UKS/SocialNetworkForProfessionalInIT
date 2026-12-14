@@ -29,14 +29,14 @@ function createPlatformGuests({app,db,bcrypt,transporter,axios,wss}){
   const [[r]]=await db.query('SELECT amount FROM sb_guest_rate WHERE bucket=?',[bucket]);
   if(Number(r.amount)>maximum)fail(429,'Лимит гостевого доступа. Попробуйте позже.');
  }
- async function guestRecord(uid,conn=db){
+ async function guestRecord(uid,conn=db,withRepos=false){
   await ensure();
-  const [rows]=await conn.query('SELECT g.*,i.revoked AS invite_revoked,i.expires AS invite_expires,u.isBlocked,u.role FROM sb_guest_accounts g JOIN sb_guest_invites i ON i.id=g.invite_id JOIN users u ON u.id=g.user_id WHERE g.user_id=? LIMIT 1',[uid]);
+  const [rows]=await conn.query('SELECT g.user_id,g.invite_id,g.sid_hash,g.nickname,g.github_name,g.expires,g.revoked,g.converted,g.repo_checked'+(withRepos?',g.repo_json':'')+',i.revoked AS invite_revoked,i.expires AS invite_expires,u.isBlocked,u.role FROM sb_guest_accounts g JOIN sb_guest_invites i ON i.id=g.invite_id LEFT JOIN users u ON u.id=g.user_id WHERE g.user_id=? LIMIT 1',[uid]);
   return rows[0]||null;
  }
  function current(g){return !!g&&!Number(g.revoked)&&!Number(g.converted)&&!Number(g.invite_revoked)&&Number(g.expires)>now()&&Number(g.invite_expires)>now()&&g.isBlocked!=='заблокирован'&&g.role==='user';}
  async function active(decoded){
-  if(decoded?.scope!=='platform-guest'||decoded.role!=='guest'||!id(decoded.id)||!key(decoded.sid))return null;
+  if(decoded?.scope!=='platform-guest'||decoded.role!=='guest'||!id(decoded.id)||!key(decoded.sid)||!Number.isFinite(decoded.exp)||decoded.exp<=now())return null;
   const g=await guestRecord(Number(decoded.id));
   return current(g)&&g.sid_hash===hash(decoded.sid)?g:null;
  }
@@ -50,10 +50,10 @@ function createPlatformGuests({app,db,bcrypt,transporter,axios,wss}){
   const [rows]=await db.query("SELECT 1 FROM friends WHERE status='accepted' AND ((user_id=? AND friend_id=?) OR (user_id=? AND friend_id=?)) LIMIT 1",[a,b,b,a]);
   return rows.length>0;
  };
- function decode(req){
-  const token=String(req.headers.authorization||'').match(/^Bearer (.+)$/i)?.[1];
+ function decode(req,identifyExpired=false){
+  const token=String(req.headers.authorization||'').replace(/^Bearer\s+/i,'').trim();
   if(!token)return null;
-  try{return jwt.verify(token,process.env.JWT_SECRET,{algorithms:['HS256']});}catch{return null;}
+  try{return jwt.verify(token,process.env.JWT_SECRET,{algorithms:['HS256'],ignoreExpiration:identifyExpired});}catch{return null;}
  }
  async function admin(req){
   const p=decode(req);
@@ -72,7 +72,7 @@ function createPlatformGuests({app,db,bcrypt,transporter,axios,wss}){
  }
  async function gate(req,res,next){
   if(req.method==='OPTIONS')return next();
-  const p=decode(req);
+  const p=decode(req,true);
   if(p?.scope!=='platform-guest')return next();
   try{
    const g=await active(p);
@@ -80,7 +80,7 @@ function createPlatformGuests({app,db,bcrypt,transporter,axios,wss}){
    req.platformGuest=g;
    const path=req.path.replace(/\/+$/,'')||'/', method=req.method,uid=Number(p.id);
    await rate(uid,'api',60,limits.requestPerMinute);
-   if(path==='/guest/me'||path==='/guest/leave'||path==='/guest/upgrade/start'||path==='/guest/upgrade/confirm')return next();
+   if((method==='GET'&&path==='/guest/me')||(method==='POST'&&['/guest/leave','/guest/upgrade/start','/guest/upgrade/confirm'].includes(path)))return next();
    if(method==='GET'||method==='HEAD'){
     if(!READ.test(path))fail(403,'Этот раздел недоступен гостям.');
     await checkRoom(req,uid,path);
@@ -92,14 +92,14 @@ function createPlatformGuests({app,db,bcrypt,transporter,axios,wss}){
    if(method==='POST'&&(path==='/messages'||/^\/group-chats\/\d+\/messages$/.test(path)||/^\/cinema\/rooms\/\d+\/messages$/.test(path))){
     const m=req.body?.message;
     if(typeof m!=='string'||!m.trim()||m.length>2000||/@(?:everyone|all)\b/i.test(m))fail(400,'Гостям доступны сообщения до 2000 символов без массовых упоминаний.');
-    await rate(uid,'message-minute',60,limits.messagesPerMinute);await rate(uid,'message-day',86400,limits.messagesPerDay);
+    await rate(uid,'message-minute',60,limits.messagesPerMinute);await rate(uid,'message-day',86400,limits.messagesPerDay);await rate('invite:'+g.invite_id,'messages',60,300);
     await checkRoom(req,uid,path);return next();
    }
    if(method==='POST'&&path==='/chats'){
     if(!await friend(uid,req.body?.userId2))fail(403,'Гость может начать личный чат после принятия заявки в друзья.');
     await rate(uid,'chats',86400,10);return next();
    }
-   if(method==='POST'&&path==='/add-friend'){await rate(uid,'friends',86400,limits.friendsPerDay);return next();}
+   if(method==='POST'&&path==='/add-friend'){if(!id(req.body?.friendId)||Number(req.body.friendId)===uid)fail(400,'Некорректный пользователь.');await rate(uid,'friends',86400,limits.friendsPerDay);return next();}
    if(method==='PATCH'&&/^\/friend-requests\/(?:accept|reject)\/\d+$/.test(path)){await rate(uid,'friend-actions',86400,20);return next();}
    if(method==='POST'&&(/^\/forums(?:\/\d+\/answers)?$/.test(path)||/^\/answers\/\d+\/comments$/.test(path))){await rate(uid,'forum',86400,limits.forumPerDay);if(JSON.stringify(req.body||{}).length>12000)fail(413,'Публикация слишком длинная.');return next();}
    if(method==='POST'&&path==='/livekit/calls'){
@@ -139,7 +139,7 @@ function createPlatformGuests({app,db,bcrypt,transporter,axios,wss}){
   }catch{return old;}
  }
  async function profile(profile,viewer){
-  const g=await guestRecord(profile.id);if(!g||Number(g.converted))return null;
+  const g=await guestRecord(profile.id,db,true);if(!g||Number(g.converted))return null;
   if(!current(g)&&Number(viewer)!==Number(profile.id))fail(404,'Гостевой профиль недоступен.');
   const self=Number(viewer)===Number(profile.id);
   const repos=await publicRepos(g,self);
@@ -155,6 +155,7 @@ function createPlatformGuests({app,db,bcrypt,transporter,axios,wss}){
    res.json({label:i.label,expiresAt:Number(i.expires),sessionSeconds:Number(i.session_seconds)});
   }));
   app.post('/guest/activate',wrap(async(req,res)=>{
+   if(req.body?.acceptRules!==true)fail(400,'Подтвердите правила использования платформы.');
    await rate('ip:'+req.ip,'activate',3600,12);await rate('all','activate',60,30);
    const token=req.body?.token,n=nick(req.body?.nickname),gh=githubName(req.body?.github);
    if(!key(token)||n.length<2||n.length>32||!/^[\p{L}\p{N}_. -]+$/u.test(n)||gh&&!publicGithub(gh))fail(400,'Ник: 2–32 символа. GitHub username необязателен.');
