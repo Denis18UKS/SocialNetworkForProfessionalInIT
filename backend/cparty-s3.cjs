@@ -6,7 +6,7 @@ const {pipeline}=require('node:stream/promises');
 const store=require('./video-store.cjs');
 const PREFIX='socialbird/cparty/v2/', URL_PREFIX='/cinema/cparty/media/';
 const CHUNK=8*1024*1024,MAX=16*1024*1024*1024;
-const loaders=[require,createRequire('/usr/local/lib/socialbird-video/package.json'),createRequire('/opt/socialbird/current/backend/package.json')];
+const loaders=[require,createRequire('/usr/local/lib/socialbird-video/package.json'),createRequire('/opt/socialbird/current/backend/package.json'),createRequire('/opt/socialbird-video/sdk/package.json'),createRequire('/opt/socialbird-video/package.json'),createRequire('/usr/local/lib/socialbird-video/sdk/package.json')];
 const load=name=>{for(const r of loaders){try{return r(name);}catch{}}return null;};
 const sdk=load('@aws-sdk/client-s3')||{};
 const signer=load('@aws-sdk/s3-request-presigner')?.getSignedUrl;
@@ -28,7 +28,11 @@ async function parts(r){
  do{const p=await send('ListParts',{Key:r.object_key,UploadId:r.multipart_id,...(marker===undefined?{}:{PartNumberMarker:marker})});all.push(...(p.Parts||[]));if(!p.IsTruncated)break;const next=p.NextPartNumberMarker;if(next===undefined||next===marker)throw Error('Invalid multipart pagination');marker=next;}while(true);
  return all.filter(p=>Number.isSafeInteger(p.PartNumber)&&p.PartNumber>=1&&p.PartNumber<=count(r)&&Number(p.Size)===expected(r,p.PartNumber-1)&&p.ETag).sort((a,b)=>a.PartNumber-b.PartNumber);
 }
-const status=async r=>r.state==='ready'?{uploadId:r.id,result:result(r)}:{uploadId:r.id,chunkSize:Number(r.part_size),totalChunks:count(r),fileSize:Number(r.bytes),receivedChunks:(await parts(r)).map(p=>p.PartNumber-1),direct:Boolean(signer),storage:'s3'};
+const status=async r=>{
+ if(r.state==='ready')return {uploadId:r.id,result:result(r)};
+ let received;try{received=(await parts(r)).map(p=>p.PartNumber-1);}catch(e){if(e.name!=='NoSuchUpload'&&e.$metadata?.httpStatusCode!==404)throw e;const head=await send('HeadObject',{Key:r.object_key});if(Number(head.ContentLength)!==Number(r.bytes)||head.Metadata?.['cparty-id']!==r.id)throw e;received=Array.from({length:count(r)},(_,i)=>i);}
+ return {uploadId:r.id,chunkSize:Number(r.part_size),totalChunks:count(r),fileSize:Number(r.bytes),receivedChunks:received,direct:Boolean(signer),storage:'s3'};
+};
 function registerUploads({app,db,auth,userId,admin=false}){
  assertStore();
  const kind=admin?'library':'room',root=admin?'/admin/desktop/cinema/uploads':'/cinema/cparty/uploads';
@@ -59,7 +63,7 @@ function registerUploads({app,db,auth,userId,admin=false}){
   if(r.state!=='uploading'||!Number.isInteger(i)||i<0||i>=count(r))fail(400,'Некорректная часть.');
   if(!signer)return res.json({direct:false});
   const url=await signer(store.client,command('UploadPart',{Bucket:store.bucket,Key:r.object_key,UploadId:r.multipart_id,PartNumber:i+1,ContentLength:expected(r,i)}),{expiresIn:900});
-  res.json({direct:true,url});
+  await touch(db,r.id);res.json({direct:true,url});
  }));
  app.put(root+'/:uploadId/chunks/:index',auth,raw,wrap(async(req,res,uid)=>{
   const r=await get(db,req.params.uploadId,uid,kind),i=Number(req.params.index);
@@ -91,7 +95,7 @@ function registerUploads({app,db,auth,userId,admin=false}){
  if(admin)app.post(root+'/:uploadId/keepalive',auth,wrap(async(req,res,uid,u)=>{
   const r=await get(db,req.params.uploadId,uid,kind);if(r.state!=='uploading')fail(409,'Загрузка завершена.');
   const received=await parts(r);
-  const recent=received.some(p=>Date.now()-new Date(p.LastModified).getTime()<3600000);
+  const recent=received.some(p=>{const age=Date.now()-new Date(p.LastModified).getTime();return age>=-60000&&age<3600000;});
   if(!recent)fail(409,'Нет активной передачи за последний час.');
   await touch(db,r.id);
   const token=jwt.sign({id:uid,role:'admin',scope:'admin-desktop'},String(process.env.JWT_SECRET),{expiresIn:'12h'});
@@ -106,16 +110,12 @@ async function ownsUrl(db,url,uid){
 }
 async function resolve(db,url){await schema(db);const value=String(url||'');if(value.startsWith(URL_PREFIX)){const id=value.slice(URL_PREFIX.length);if(!valid(id))return null;const [[r]]=await db.query("SELECT * FROM cparty_s3_uploads WHERE id=? AND state='ready'",[id]);return r||null;}
  if(/^\/cinema\/media\/[a-zA-Z0-9._-]+$/.test(value)){const [[r]]=await db.query("SELECT * FROM cparty_s3_uploads WHERE legacy_url=? AND state='ready'",[value]);return r||null;}return null;}
-async function serveRoom(req,res,db){
- const id=Number(req.params.roomId);if(!Number.isSafeInteger(id)||id<1)return false;
- const [[room]]=await db.query("SELECT r.visibility,r.invite_token,COALESCE(e.media_url,t.media_url,r.media_url) AS media FROM cinema_rooms r LEFT JOIN cinema_titles t ON t.id=r.title_id LEFT JOIN cinema_episodes e ON e.id=r.episode_id WHERE r.id=? AND r.is_active=1 LIMIT 1",[id]);
- if(!room)return false;
- const row=await resolve(db,room.media);
- if(!row){if(String(room.media||'').startsWith(URL_PREFIX)){res.sendStatus(404);return true;}return false;}
- if(room.visibility==='private'&&String(req.query.invite||'')!==String(room.invite_token||'')){res.sendStatus(403);return true;}
+async function serveMedia(req,res,db,mediaUrl){
+ const row=await resolve(db,mediaUrl);
+ if(!row){if(String(mediaUrl||'').startsWith(URL_PREFIX)){res.sendStatus(404);return true;}return false;}
+ // Keep the existing room/member/guest authorization and revocation active.
+ // Stream ranges from S3 without local copies or exposing private signed URLs.
  res.set('Cache-Control','private, no-store');res.set('Referrer-Policy','no-referrer');
- // A signed GET lets S3 serve Range requests directly, without VPS disk or traffic.
- if(signer){const url=await signer(store.client,command('GetObject',{Bucket:store.bucket,Key:row.object_key}),{expiresIn:900});res.redirect(302,url);return true;}
  const range=req.headers.range;
  if(range&&!/^bytes=\d*-\d*$/.test(range)){res.status(416).set('Content-Range','bytes */'+row.bytes).end();return true;}
  try{
@@ -124,4 +124,4 @@ async function serveRoom(req,res,db){
   await pipeline(object.Body,res);return true;
  }catch(e){if(!res.headersSent)res.status(e.$metadata?.httpStatusCode===416?416:503).end();else res.destroy();return true;}
 }
-module.exports={registerUploads,ownsUrl,serveRoom,schema,send,assertStore,valid,expected,mimeOf,PREFIX,URL_PREFIX,CHUNK};
+module.exports={registerUploads,ownsUrl,serveMedia,schema,send,assertStore,valid,expected,mimeOf,PREFIX,URL_PREFIX,CHUNK};
