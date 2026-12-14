@@ -83,7 +83,7 @@ ln -s "$APP/node_modules" "$stage/node_modules"
 if [[ -d "$APP/backend/node_modules" ]];then ln -s "$APP/backend/node_modules" "$stage/backend/node_modules";fi
 for f in backend/livekit-push.cjs src/components/LiveKitPushRegistration.tsx deploy/apply-gitus-livekit-push.mjs deploy/test-gitus-livekit-push.cjs;do mkdir -p "$stage/$(dirname "$f")";run git show "$ref:$f" > "$stage/$f";done
 chown -R socialbird:socialbird "$stage";chmod 755 "$stage"
-run bash -c 'cd "$1";node deploy/apply-gitus-livekit-push.mjs;node deploy/test-gitus-livekit-push.cjs; npm run build' _ "$stage"
+run bash -c 'set -e;cd "$1";node deploy/apply-gitus-livekit-push.mjs;node deploy/test-gitus-livekit-push.cjs; npm run build' _ "$stage"
 for f in "${back[@]}";do node --check "$stage/$f";done
 node --check "$stage/public/sw.js"
 test -s "$stage/dist/index.html";grep -Fq GITUS_LIVEKIT_PUSH_V1 "$stage/dist/sw.js"
