@@ -1,3 +1,6 @@
+// GITUS_REPOSITORY_LIST_UI_V2
+import { RepositoryCardHeader, RepositoryToolbar, RepositoryEmpty, RepositoryPagination, filterRepositories, clampRepositoryPage, repositoryPageSize, type RepositoryVisibilityFilter } from "@/components/RepositoryListUI";
+import { GitCommit, FolderOpen } from "lucide-react";
 // GITUS_PLATFORM_GUEST_PROFILE_V1
 import React, { useState, useEffect } from "react";
 import { Link } from "react-router-dom";
@@ -6,12 +9,10 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { useToast } from "@/hooks/use-toast";
 import { LiquidButton } from "@/components/ui/liquid-button";
-import { Loader2, ChevronUp, GitFork, Star, Download, File, Folder, ChevronLeft, RefreshCw } from "lucide-react";
-import { Input } from "@/components/ui/input";
+import { Loader2, ChevronUp, Download, File, Folder, ChevronLeft, RefreshCw } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 import { format } from "date-fns";
 import { ru } from "date-fns/locale";
-import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 
 // GITUS_REPO_VISIBILITY_V1
 import { Eye, EyeOff } from "lucide-react";
@@ -59,10 +60,8 @@ interface FileInfo {
 
 const MyProfile = () => {
   const [user, setUser] = useState<User | null>(null);
-  const [repositories, setRepositories] = useState<Repository[]>([]);
   const [githubRepositories, setGithubRepositories] = useState<Repository[]>([]);
   const [gitlabRepositories, setGitlabRepositories] = useState<Repository[]>([]);
-  const [filteredRepositories, setFilteredRepositories] = useState<Repository[]>([]);
   const [activeProvider, setActiveProvider] = useState<"github" | "gitlab">("github");
   const [repoPage, setRepoPage] = useState(1);
   const [loading, setLoading] = useState(true);
@@ -114,8 +113,6 @@ const MyProfile = () => {
         const gitlab = data.gitlabRepositories || [];
         setGithubRepositories(github);
         setGitlabRepositories(gitlab);
-        setRepositories(github);
-        setFilteredRepositories(github);
 
         
       } catch (error) {
@@ -132,23 +129,15 @@ const MyProfile = () => {
     fetchUserData();
   }, []);
 
-  const handleSearch = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const searchValue = e.target.value.toLowerCase();
-    setSearchTerm(searchValue);
-    const source = activeProvider === "github" ? githubRepositories : gitlabRepositories;
-    setFilteredRepositories(
-      source.filter(repo => repo.name.toLowerCase().includes(searchValue))
-    )
-    setRepoPage(1);
-  }
-
-  useEffect(() => {
-    const source = activeProvider === "github" ? githubRepositories : gitlabRepositories;
-    setRepositories(source);
-    setFilteredRepositories(source.filter(repo => repo.name.toLowerCase().includes(searchTerm.toLowerCase())));
-    setRepoPage(page=>Math.min(page,Math.max(1,Math.ceil(source.filter(repo=>repo.name.toLowerCase().includes(searchTerm.toLowerCase())).length/10))));
-  }, [activeProvider, githubRepositories, gitlabRepositories]);
-  useEffect(()=>setRepoPage(1),[activeProvider]);
+  const [visibilityFilter,setVisibilityFilter]=useState<RepositoryVisibilityFilter>("all");
+  const repositories=activeProvider==="github"?githubRepositories:gitlabRepositories;
+  const hiddenCount=repositories.filter(repo=>repo.hidden===true).length;
+  const filteredRepositories=filterRepositories(repositories,searchTerm,user?.guest?"all":visibilityFilter);
+  const currentRepoPage=clampRepositoryPage(repoPage,filteredRepositories.length);
+  useEffect(()=>{if(repoPage!==currentRepoPage)setRepoPage(currentRepoPage);},[repoPage,currentRepoPage]);
+  const handleSearch=(value:string)=>{setSearchTerm(value);setRepoPage(1);};
+  const handleProvider=(value:"github"|"gitlab")=>{setActiveProvider(value);setRepoPage(1);};
+  const handleVisibilityFilter=(value:RepositoryVisibilityFilter)=>{setVisibilityFilter(value);setRepoPage(1);};
 
   const refreshRepositories = async () => {
     const token = localStorage.getItem("token");
@@ -169,10 +158,6 @@ const MyProfile = () => {
       setUser(data.user);
       setGithubRepositories(github);
       setGitlabRepositories(gitlab);
-      const source = activeProvider === "github" ? github : gitlab;
-      setRepositories(source);
-      setFilteredRepositories(source.filter((repo: Repository) => repo.name.toLowerCase().includes(searchTerm.toLowerCase())));
-      setRepoPage(1);
       setRepoCacheVersion((version) => version + 1);
       toast({
         title: "Репозитории обновлены",
@@ -304,60 +289,12 @@ const MyProfile = () => {
           transition={{ duration: 0.5, delay: 0.1 }}
         >
           <Card>
-            <CardHeader>
-              <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
-                <div>
-                  <CardTitle>Мои репозитории</CardTitle>
-                  <CardDescription className="mt-1">
-                    {repositories.length} репозиториев
-                  </CardDescription>
-                  {user.user_tag && (
-                    <p className="mt-1 text-sm font-medium text-[#6E59A5]">@{user.user_tag}</p>
-                  )}
-                </div>
-                <Tabs value={activeProvider} onValueChange={(value) => setActiveProvider(value as "github" | "gitlab")}>
-                  <TabsList>
-                    <TabsTrigger value="github">GitHub</TabsTrigger>
-                    <TabsTrigger value="gitlab" disabled={!user.gitlab_username && gitlabRepositories.length === 0}>GitLab</TabsTrigger>
-                  </TabsList>
-                </Tabs>
-                <Button
-                  variant="outline"
-                  onClick={refreshRepositories}
-                  disabled={repoRefreshing||visibilityBusy}
-                  className="gap-2"
-                >
-                  <RefreshCw className={`h-4 w-4 ${repoRefreshing ? "animate-spin" : ""}`} />
-                  Обновить
-                </Button>
-                <Input
-                  type="text"
-                  value={searchTerm}
-                  onChange={handleSearch}
-                  className="w-full sm:w-64"
-                  placeholder="Поиск репозиториев..."
-                />
-              </div>
-            </CardHeader>
-            <CardContent>
-              {filteredRepositories.length === 0 ? (
-                <div className="text-center py-12">
-                  <div className="bg-gray-100 dark:bg-gray-800 rounded-full w-16 h-16 flex items-center justify-center mx-auto mb-4">
-                    <svg xmlns="http://www.w3.org/2000/svg" className="h-8 w-8 text-gray-500" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M9.172 16.172a4 4 0 015.656 0M9 10h.01M15 10h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
-                    </svg>
-                  </div>
-                  <h3 className="text-lg font-medium text-gray-900 dark:text-gray-100">
-                    Репозитории не найдены
-                  </h3>
-                  <p className="text-gray-500 dark:text-gray-400 mt-1">
-                    {searchTerm ? "Попробуйте изменить запрос" : "Свяжите ваш GitHub аккаунт"}
-                  </p>
-                </div>
-              ) : (
-                <ul className="space-y-6">
-                  {filteredRepositories.slice((repoPage - 1) * 10, repoPage * 10).map((repo, index) => (
-                    <RepositoryItem
+            <CardHeader className="space-y-0 p-4 sm:p-5">
+<RepositoryToolbar title="Мои репозитории" provider={activeProvider} onProvider={handleProvider} gitlabDisabled={!user.gitlab_username && gitlabRepositories.length===0} search={searchTerm} onSearch={handleSearch} total={repositories.length} matched={filteredRepositories.length} visibility={user.guest?undefined:visibilityFilter} onVisibility={user.guest?undefined:handleVisibilityFilter} hiddenCount={hiddenCount} refreshAction={<Button size="sm" variant="outline" onClick={refreshRepositories} disabled={repoRefreshing||visibilityBusy} className="gap-2"><RefreshCw className={"h-4 w-4 "+(repoRefreshing?"animate-spin":"")}/>Обновить</Button>} />
+</CardHeader>
+<CardContent className="min-w-0 px-3 pb-4 sm:px-5 sm:pb-5">
+{filteredRepositories.length===0?<RepositoryEmpty message={searchTerm.trim()?"Попробуйте изменить запрос":visibilityFilter==="hidden"?"У вас нет скрытых репозиториев":visibilityFilter==="visible"?"Нет видимых репозиториев":"Подключите GitHub или GitLab"}/>:<ul className="min-w-0 space-y-2.5">{filteredRepositories.slice((currentRepoPage-1)*repositoryPageSize,currentRepoPage*repositoryPageSize).map(repo=>(
+<RepositoryItem
                       key={`${activeProvider}-${repo.externalId||repo.html_url}-${repoCacheVersion}`}
                       repo={repo}
                       user={user}
@@ -367,19 +304,9 @@ const MyProfile = () => {
                       onVisibility={()=>void changeRepoVisibility(repo)}
                       visibilityBusy={visibilityBusy||repoRefreshing}
                     />
-                  ))}
-                </ul>
-              )}
-              {filteredRepositories.length > 10 && (
-                <div className="mt-6 flex justify-center gap-2">
-                  <Button variant="outline" disabled={repoPage === 1} onClick={() => setRepoPage(page => page - 1)}>Назад</Button>
-                  <span className="flex items-center text-sm text-muted-foreground">
-                    {repoPage} / {Math.ceil(filteredRepositories.length / 10)}
-                  </span>
-                  <Button variant="outline" disabled={repoPage >= Math.ceil(filteredRepositories.length / 10)} onClick={() => setRepoPage(page => page + 1)}>Вперед</Button>
-                </div>
-              )}
-            </CardContent>
+))}</ul>}
+<RepositoryPagination page={currentRepoPage} total={filteredRepositories.length} onChange={setRepoPage}/>
+</CardContent>
           </Card>
         </motion.div>
 
@@ -525,42 +452,15 @@ const RepositoryItem = ({ repo, user, provider, onDownload, downloadLoading,onVi
       initial={{ opacity: 0, y: 10 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.3 }}
-      className="space-y-4"
+      className="min-w-0 space-y-2"
     >
       {/* Repository Header */}
-      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 p-4 bg-gray-100 dark:bg-gray-800 rounded-lg">
-        <div className="flex-1 min-w-0">
-          <a
-            href={repo.html_url}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="text-lg font-semibold text-[#6E59A5] hover:underline truncate"
-          >
-            {repo.name}
-          </a>
-          {!repo.guestPreview&&<span className={"mt-1 inline-flex items-center gap-1 rounded-full px-2 py-1 text-xs "+(repo.hidden?"bg-muted text-muted-foreground":"bg-primary/10 text-primary")}>{repo.hidden?<EyeOff size={13}/>:<Eye size={13}/>} {repo.hidden?"Скрыт в SocialBird":"Публичный в SocialBird"}</span>}
-          <div className="flex items-center mt-1 space-x-4 text-sm text-gray-600 dark:text-gray-400">
-            {repo.stargazers_count !== undefined && (
-              <span className="flex items-center">
-                <Star className="h-4 w-4 mr-1" /> {repo.stargazers_count}
-              </span>
-            )}
-            {repo.forks_count !== undefined && (
-              <span className="flex items-center">
-                <GitFork className="h-4 w-4 mr-1" /> {repo.forks_count}
-              </span>
-            )}
-            {repo.language && <span className="rounded-full bg-[#6E59A5]/10 px-2 py-0.5 text-[#6E59A5]">{repo.language}</span>}
-          </div>
-        </div>
-        <div className="flex flex-wrap gap-2">
-          {!repo.guestPreview&&<Button type="button" size="sm" variant="outline" className="gap-2" disabled={visibilityBusy||!repo.externalId} title={!repo.externalId?"Обновите список репозиториев":"Меняет видимость только в SocialBird"} onClick={onVisibility}>{repo.hidden?<Eye size={16}/>:<EyeOff size={16}/>} {repo.hidden?"Показать":"Скрыть"}</Button>}
-          {provider === "github" && !repo.guestPreview && (
-            <>
+<RepositoryCardHeader repo={repo} visibilityAction={!repo.guestPreview&&<Button type="button" size="sm" variant="outline" className="h-8 gap-1.5 px-2.5 text-xs" disabled={visibilityBusy||!repo.externalId} title={!repo.externalId?"Обновите список репозиториев":repo.hidden?"Показать репозиторий":"Скрыть репозиторий"} onClick={onVisibility}>{repo.hidden?<Eye className="h-4 w-4"/>:<EyeOff className="h-4 w-4"/>}{repo.hidden?"Показать":"Скрыть"}</Button>}>
+{provider==="github"&&!repo.guestPreview&&<>
               <Button
                 size="sm"
-                variant={activeSection === "commits" ? "default" : "outline"}
-                className="border-[#6E59A5] text-[#6E59A5] hover:bg-[#6E59A5]/10"
+                variant={activeSection === "commits" ? "secondary" : "ghost"} aria-pressed={activeSection==="commits"}
+                className="h-8 gap-1.5 px-2.5 text-xs"
                 onClick={async () => {
                   if (activeSection === "commits") {
                     setActiveSection(null);
@@ -571,12 +471,12 @@ const RepositoryItem = ({ repo, user, provider, onDownload, downloadLoading,onVi
                   }
                 }}
               >
-                {activeSection === "commits" ? "Скрыть коммиты" : "Коммиты"}
+                <GitCommit className="h-4 w-4"/>{activeSection === "commits" ? "Закрыть коммиты" : "Коммиты"}
               </Button>
               <Button
                 size="sm"
-                variant={activeSection === "files" ? "default" : "outline"}
-                className="border-[#6E59A5] text-[#6E59A5] hover:bg-[#6E59A5]/10"
+                variant={activeSection === "files" ? "secondary" : "ghost"} aria-pressed={activeSection==="files"}
+                className="h-8 gap-1.5 px-2.5 text-xs"
                 onClick={async () => {
                   if (activeSection === "files") {
                     setActiveSection(null);
@@ -587,26 +487,24 @@ const RepositoryItem = ({ repo, user, provider, onDownload, downloadLoading,onVi
                   }
                 }}
               >
-                {activeSection === "files" ? "Скрыть файлы" : "Файлы"}
+                <FolderOpen className="h-4 w-4"/>{activeSection === "files" ? "Закрыть файлы" : "Файлы"}
               </Button>
               <Button
                 size="sm"
-                className="bg-[#6E59A5] hover:bg-[#5a4a8a]"
+                variant="ghost" className="ml-auto h-8 gap-1.5 px-2.5 text-xs"
                 onClick={() => onDownload(repo.name)}
                 disabled={downloadLoading}
               >
                 {downloadLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : (
                   <>
-                    <Download className="h-4 w-4 mr-2" /> Скачать
+                    <Download className="h-4 w-4" /> Скачать
                   </>
                 )}
               </Button>
-            </>
-          )}
-        </div>
-      </div>
+            </>}
+</RepositoryCardHeader>
 
-      {/* Commits Section */}
+{/* Commits Section */}
       {activeSection === "commits" && (
         <motion.div
           initial={{ opacity: 0, height: 0 }}
