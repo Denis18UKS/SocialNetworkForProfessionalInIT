@@ -7,7 +7,9 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Textarea } from "@/components/ui/textarea";
+import ChatComposerInput from "@/components/ChatComposerInput";
+import { shouldSendChatOnKeyDown } from "@/lib/chat-text.mjs";
+// GITUS_COMPOSER_V2
 import { useToast } from "@/components/ui/use-toast";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
@@ -789,7 +791,7 @@ const Chats = () => {
     };
 
     const handleKeyDown = (e: React.KeyboardEvent) => {
-        if (e.key === 'Enter' && !e.shiftKey) {
+        if (!e.nativeEvent.isComposing && shouldSendChatOnKeyDown({key:e.key,shiftKey:e.shiftKey,coarsePointer:window.matchMedia("(pointer: coarse)").matches,mobileUserAgent:/Android|iPhone|iPad/i.test(navigator.userAgent),touchPoints:navigator.maxTouchPoints,viewportWidth:window.innerWidth})) {
             e.preventDefault();
             sendMessage();
         }
@@ -1113,7 +1115,7 @@ const Chats = () => {
                                 ref={messagesContainerRef}
                                 className="min-h-0 flex-1 overflow-y-auto bg-gray-50 p-2 overscroll-contain dark:bg-gray-900/50 sm:p-4"
                             >
-                                <div className="mx-auto w-full min-w-0 max-w-3xl space-y-4 overflow-x-hidden">
+                                <div className="mx-auto w-full min-w-0 max-w-5xl space-y-4 overflow-x-hidden">
                                     {messages.map((msg) => { const expression = isExpressionMessage(msg); return (
                                         <motion.div
                                             key={msg.id}
@@ -1127,12 +1129,12 @@ const Chats = () => {
                                             className={`flex rounded-xl transition-shadow ${msg.user_id === currentUser?.id ? 'justify-end' : 'justify-start'} ${highlightedMessageId === msg.id ? 'ring-2 ring-[#6E59A5] ring-offset-4 ring-offset-gray-50 dark:ring-offset-gray-900/50' : ''}`}
                                         >
                                             <div
-                                                className={`min-w-0 max-w-[88%] overflow-hidden break-words rounded-lg p-2.5 sm:max-w-[80%] sm:p-3 ${expression ? 'bg-transparent text-foreground shadow-none !p-1' : msg.user_id === currentUser?.id
+                                                className={`min-w-0 max-w-[88%] overflow-hidden break-words rounded-lg p-2.5 sm:max-w-[80%] sm:p-4 ${expression ? 'bg-transparent text-foreground shadow-none !p-1' : msg.user_id === currentUser?.id
                                                     ? 'bg-[#6E59A5] text-white rounded-tr-none'
                                                     : 'bg-white dark:bg-gray-800 text-gray-900 dark:text-white rounded-tl-none shadow-sm'}`}
                                             >
                                                 {msg.user_id !== currentUser?.id && (
-                                                    <div className="text-xs font-medium text-gray-500 dark:text-gray-400 mb-1">
+                                                    <div className="text-xs md:text-sm font-medium text-gray-500 dark:text-gray-400 mb-1">
                                                         {msg.username}
                                                     </div>
                                                 )}
@@ -1140,7 +1142,7 @@ const Chats = () => {
                                                 {msg.reply_to_id ? <ReplyQuote message={messages.find(item => Number(item.id) === Number(msg.reply_to_id))} onJump={() => scrollToMessage(Number(msg.reply_to_id))} /> : null}
                                                 {msg.sticker_id && !msg.is_deleted ? <StickerBubble stickerId={Number(msg.sticker_id)} /> : null}
                                                 {(!msg.sticker_id || msg.is_deleted) && msg.message && (!isVoiceMessage(msg) || revealedVoiceTextIds[msg.id]) && (
-                                                    <div className="space-y-1 text-sm">
+                                                    <div className="space-y-1 text-[14px] leading-relaxed md:text-[17px]">
                                                         <ChatMessageText text={expression ? msg.message : translatedMessages[msg.id] || msg.message} largeEmoji={expression && !msg.sticker_id} />
                                                         {!expression && messageTranscriptions[msg.id] && (
                                                             <div className="text-xs opacity-80">Как читать: {messageTranscriptions[msg.id]}</div>
@@ -1280,7 +1282,7 @@ const Chats = () => {
                                                 ) : null}
 
                                                 <div className="flex items-center justify-between mt-1">
-                                                    <span className={`text-xs ${!expression && msg.user_id === currentUser?.id ? 'text-white/70' : 'text-gray-500 dark:text-gray-400'}`}>
+                                                    <span className={`text-xs md:text-[13px] ${!expression && msg.user_id === currentUser?.id ? 'text-white/70' : 'text-gray-500 dark:text-gray-400'}`}>
                                                         {formatDate(msg.created_at)}
                                                     </span>
 
@@ -1291,7 +1293,7 @@ const Chats = () => {
                                                                 e.stopPropagation();
                                                                 handleTogglePinMessage(msg);
                                                             }}
-                                                            className={`text-xs ${!expression && msg.user_id === currentUser?.id ? 'text-white/70 hover:text-white' : 'text-gray-500 hover:text-gray-900 dark:text-gray-400 dark:hover:text-white'}`}
+                                                            className={`text-xs md:text-[13px] ${!expression && msg.user_id === currentUser?.id ? 'text-white/70 hover:text-white' : 'text-gray-500 hover:text-gray-900 dark:text-gray-400 dark:hover:text-white'}`}
                                                             title={isMessagePinned(msg) ? "Открепить" : "Закрепить"}
                                                         >
                                                             {isMessagePinned(msg) ? <PinOff className="w-3 h-3" /> : <Pin className="w-3 h-3" />}
@@ -1303,7 +1305,7 @@ const Chats = () => {
                                                                     setMessageToDelete(msg);
                                                                     setShowDeleteOptions(true);
                                                                 }}
-                                                                className={`text-xs ${!expression && msg.user_id === currentUser?.id ? 'text-white/70 hover:text-white' : 'text-gray-500 hover:text-red-500 dark:text-gray-400'} hover:text-red-500`}
+                                                                className={`text-xs md:text-[13px] ${!expression && msg.user_id === currentUser?.id ? 'text-white/70 hover:text-white' : 'text-gray-500 hover:text-red-500 dark:text-gray-400'} hover:text-red-500`}
                                                                 title="Удалить сообщение"
                                                             >
                                                                 <Trash2 className="w-3 h-3" />
@@ -1320,7 +1322,7 @@ const Chats = () => {
 
                             {/* Поле ввода сообщения */}
                             <div className="mobile-bottom-safe w-full min-w-0 max-w-full shrink-0 overflow-hidden border-t border-gray-200 bg-white px-2 pb-2 pt-2 dark:border-gray-700 dark:bg-gray-800 sm:p-4">
-                                <div className="mx-auto w-full min-w-0 max-w-3xl overflow-hidden">
+                                <div className="mx-auto w-full min-w-0 max-w-5xl overflow-hidden">
                                     {messageRestrictionText ? (
                                         <div className="rounded-lg border border-gray-200 bg-gray-50 px-4 py-3 text-center text-sm font-medium text-gray-600 dark:border-gray-700 dark:bg-gray-900/60 dark:text-gray-300">
                                             {messageRestrictionText}
@@ -1328,8 +1330,19 @@ const Chats = () => {
                                     ) : (
                                         <>
                                     {replyTarget && Number(replyTarget.chat_id) === Number(chatId) && <ReplyComposer message={replyTarget} onCancel={() => setReplyTarget(null)} onJump={() => scrollToMessage(replyTarget.id)} />}
-                                    <div className="flex min-w-0 items-end gap-1.5 sm:gap-2">
-                                        <div className="flex items-center gap-1 relative">
+                                    
+<div className="flex w-full min-w-0 max-w-full items-end gap-2 overflow-hidden">
+                                        <label className="shrink-0 cursor-pointer rounded-full p-2 hover:bg-gray-100 dark:hover:bg-gray-700">
+                                            <Paperclip className="w-5 h-5 text-gray-500" />
+                                            <input
+                                                type="file"
+                                                onChange={handleFileChange}
+                                                className="hidden"
+                                                accept="image/*,video/*,audio/*,.pdf,.zip,.rar,.7z"
+                                            />
+                                        </label>
+
+                                        <div className="flex shrink-0 items-end gap-0.5 relative">
                                             {/* SOCIALBIRD_CHAT_EXPRESSION_V1: portal-trigger */}
                                             <ChatExpressionPicker
                                                 onEmojiSelect={handleEmojiClick}
@@ -1370,40 +1383,13 @@ const Chats = () => {
                                                 </div>
                                             )}
                                         </div>
-
-                                        {/* Обработка отображения аудиофайла */}
-                                        {mediaFile?.type.startsWith('audio/') && (
-                                            <div className="mt-2 flex min-w-0 max-w-full items-center gap-2 overflow-hidden rounded-md bg-gray-100 p-2 dark:bg-gray-700">
-                                                <FileAudioIcon className="w-4 h-4 text-green-500" />
-                                                <span className="min-w-0 flex-1 truncate text-sm">Голосовое сообщение</span>
-                                                <button
-                                                    onClick={() => setMediaFile(null)}
-                                                    className="shrink-0 text-gray-500 hover:text-red-500"
-                                                >
-                                                    <X className="w-4 h-4" />
-                                                </button>
-                                            </div>
-                                        )}
-                                    </div>
-
-                                    <div className="flex w-full min-w-0 max-w-full items-end gap-2 overflow-hidden">
-                                        <label className="shrink-0 cursor-pointer rounded-full p-2 hover:bg-gray-100 dark:hover:bg-gray-700">
-                                            <Paperclip className="w-5 h-5 text-gray-500" />
-                                            <input
-                                                type="file"
-                                                onChange={handleFileChange}
-                                                className="hidden"
-                                                accept="image/*,video/*,audio/*,.pdf,.zip,.rar,.7z"
-                                            />
-                                        </label>
-
                                         <div className="relative min-w-0 flex-1">
-                                            <Textarea
+                                            <ChatComposerInput
                                                 value={newMessage}
                                                 onChange={(e) => setNewMessage(e.target.value)}
                                                 onKeyDown={handleKeyDown}
                                                 placeholder="Напишите сообщение..."
-                                                className="min-h-[40px] max-h-[120px] min-w-0 resize-none pr-10 text-[16px]"
+                                                
                                                 rows={1}
                                             />
                                         </div>

@@ -19,10 +19,10 @@ const StickerBubble = ({ stickerId }: { stickerId: number }) => {
     };
   }, [stickerId]);
 
-  if (failed) return <div data-sticker-message="true" className="rounded-xl bg-muted p-3 text-xs text-muted-foreground">Стикер недоступен</div>;
+  if (failed) return <div data-sticker-message="true" className="p-3 text-xs text-muted-foreground">Стикер недоступен</div>;
 
   if (!src) {
-    return <div data-sticker-message="true" className="h-24 w-24 animate-pulse rounded-2xl bg-muted/60" aria-label="Загрузка стикера" />;
+    return <div data-sticker-message="true" className="h-24 w-24 animate-pulse" aria-label="Загрузка стикера" />;
   }
 
   return (
@@ -31,7 +31,7 @@ const StickerBubble = ({ stickerId }: { stickerId: number }) => {
       src={src}
       onError={() => setFailed(true)}
       alt="Стикер"
-      className="block h-auto max-h-52 w-auto max-w-[min(220px,60vw)] select-none object-contain"
+      className="block h-auto max-h-52 w-auto max-w-[min(220px,60vw)] select-none object-contain drop-shadow-[0_1px_2px_rgba(0,0,0,0.5)] dark:drop-shadow-[0_0_1px_rgba(255,255,255,0.65)]"
       draggable={false}
     />
   );
