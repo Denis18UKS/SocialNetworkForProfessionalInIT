@@ -1,3 +1,4 @@
+// GITUS_CPARTY_S3_V2
 /* Browser adapter for the same renderer shipped in the desktop installer.
    Administrative session is tab-scoped, expires on the server, and requires email 2FA. */
 (() => {
@@ -158,6 +159,27 @@
         if(!Number.isSafeInteger(chunk)||chunk<=0||count!==Math.ceil(f.size/chunk)||!started.uploadId||started.fileSize!==undefined&&Number(started.fileSize)!==f.size)throw Error('Некорректная сессия загрузки');
         const base=root+'/'+encodeURIComponent(started.uploadId),received=new Set((started.receivedChunks||[]).filter(i=>Number.isSafeInteger(i)&&i>=0&&i<count));
         const sizeAt=i=>Math.min(chunk,f.size-i*chunk);
+        let direct=Boolean(started.direct),renewing=null,lastRenew=0;
+        const renew=async()=>{
+          if(Date.now()-lastRenew<60000||expires-Date.now()>3600000)return;
+          if(!renewing)renewing=(async()=>{
+            try{const renewed=await admin(base+'/keepalive','POST',{});if(renewed.token){adminToken=renewed.token;expires=Date.now()+Number(renewed.expiresInSeconds)*1000;await remember();lastRenew=Date.now();}}
+            catch(e){if(e.status!==409)throw e;}
+          })().finally(()=>{renewing=null;});
+          return renewing;
+        };
+        const sendPart=async(i,part)=>{
+          await renew();
+          if(direct){
+            const signed=await admin(base+'/parts/'+i+'/url');
+            if(signed.direct&&signed.url&&new URL(signed.url).protocol==='https:'){
+              const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),600000);
+              try{const response=await fetch(signed.url,{method:'PUT',body:part,credentials:'omit',referrerPolicy:'no-referrer',redirect:'error',signal:controller.signal});if(response.ok)return;}catch{}finally{clearTimeout(timer);}
+            }
+            direct=false;
+          }
+          await request(base+'/chunks/'+i,{method:'PUT',body:part,raw:true,token:requireSession(),timeout:600000});
+        };
         let next=0,loaded=[...received].reduce((n,i)=>n+sizeAt(i),0),initial=loaded,start=performance.now(),stopped=false;
         const progress=()=>{
           const speed=(loaded-initial)/Math.max(1,(performance.now()-start)/1000),eta=speed>0?(f.size-loaded)/speed:0;
@@ -168,14 +190,15 @@
           const i=next++;if(received.has(i))continue;
           const part=f.slice(i*chunk,Math.min(f.size,(i+1)*chunk));let last;
           for(let attempt=0;attempt<5;attempt++){
-            try{await request(base+'/chunks/'+i,{method:'PUT',body:part,raw:true,token:requireSession(),timeout:600000});last=null;break;}
+            try{await sendPart(i,part);last=null;break;}
             catch(e){last=e;if([400,401,403,404,413,507].includes(e.status))break;if(attempt<4)await sleep(Math.min(10000,500*2**attempt));}
           }
           if(last){stopped=true;throw last;}loaded+=part.size;progress();
         }};
         const results=await Promise.allSettled(Array.from({length:Math.min(6,count)},worker));const failed=results.find(r=>r.status==='rejected');if(failed)throw failed.reason;
-        notify({name:f.name,loaded:f.size,total:f.size,percent:96,phase:'assembly',message:'Файл передан. Сервер собирает видео…'});
+        await renew();notify({name:f.name,loaded:f.size,total:f.size,percent:98,phase:'s3-complete',message:'ООХ завершает multipart-загрузку…'});
         const completed=await request(base+'/complete',{method:'POST',body:{},token:requireSession(),timeout:900000});
+        if(completed.storage!=='s3')throw Error('ООХ не подтвердило завершение загрузки.');
         const result=await poll(completed,f);return result;
       }finally{activeUploads--;}
     },
