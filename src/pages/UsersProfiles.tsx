@@ -1,3 +1,4 @@
+// GITUS_REPO_VISIBILITY_V1
 import React, { useState, useEffect } from "react";
 import { useParams } from "react-router-dom";
 import { Button } from "@/components/ui/button";
@@ -108,22 +109,7 @@ const UserProfilePage = () => {
                 setFilteredRepositories(github);
                 setGraphData(data.graph || []);
 
-                if (!data.repositories || data.repositories.length === 0) {
-                    const backupResponse = await fetch(
-                        `http://localhost:5000/repositories/${data.user.github_username}`,
-                        {
-                            headers: {
-                                Authorization: `Bearer ${token}`,
-                            },
-                        }
-                    );
-
-                    if (backupResponse.ok) {
-                        const backupRepos = await backupResponse.json();
-                        setRepositories(backupRepos || []);
-                        setFilteredRepositories(backupRepos || []);
-                    }
-                }
+                
             } catch (error) {
                 console.error("Ошибка загрузки данных:", error);
                 toast({
@@ -161,7 +147,8 @@ const UserProfilePage = () => {
     const handleDownload = async (repoName: string) => {
         setDownloadLoading(true);
         try {
-            const response = await fetch(`http://localhost:5000/github/repos/${user?.github_username}/${repoName}/download`);
+            const response = await fetch(`http://localhost:5000/github/repos/${user?.github_username}/${repoName}/download`, {headers:{Authorization:"Bearer "+(localStorage.getItem("token")||"")},cache:"no-store"});
+      if(!response.ok)throw new Error("Репозиторий недоступен");
             const blob = await response.blob();
             const url = window.URL.createObjectURL(blob);
             const a = document.createElement('a');
@@ -355,9 +342,8 @@ const RepositoryItem = ({ repo, user, provider, onDownload, downloadLoading }: {
 
     const fetchBranches = async (repoName: string) => {
         try {
-            const response = await fetch(
-                `http://localhost:5000/github/repos/${user.github_username}/${repoName}/branches`
-            );
+            const response = await fetch(`http://localhost:5000/github/repos/${user.github_username}/${repoName}/branches`, {headers:{Authorization:"Bearer "+(localStorage.getItem("token")||"")},cache:"no-store"});
+      if(!response.ok)throw new Error("Репозиторий недоступен");
             const data = await response.json();
             const branchNames = Array.isArray(data) ? data.map(branch => branch.name) : [];
             setBranches(branchNames);
@@ -378,9 +364,8 @@ const RepositoryItem = ({ repo, user, provider, onDownload, downloadLoading }: {
     const fetchCommits = async (repoName: string, branch: string = selectedBranch) => {
         setActiveSection("commits");
         try {
-            const response = await fetch(
-                `http://localhost:5000/github/repos/${user.github_username}/${repoName}/commits?sha=${branch}`
-            );
+            const response = await fetch(`http://localhost:5000/github/repos/${user.github_username}/${repoName}/commits?sha=${branch}`, {headers:{Authorization:"Bearer "+(localStorage.getItem("token")||"")},cache:"no-store"});
+      if(!response.ok)throw new Error("Репозиторий недоступен");
             const data = await response.json();
             setCommits(Array.isArray(data) ? data : []);
         } catch (error) {
@@ -397,9 +382,8 @@ const RepositoryItem = ({ repo, user, provider, onDownload, downloadLoading }: {
         try {
             const encodedPath = path.split("/").filter(Boolean).map(encodeURIComponent).join("/");
             const pathSuffix = encodedPath ? `/${encodedPath}` : "";
-            const response = await fetch(
-                `http://localhost:5000/github/repos/${user.github_username}/${repoName}/contents${pathSuffix}?ref=${branch}`
-            );
+            const response = await fetch(`http://localhost:5000/github/repos/${user.github_username}/${repoName}/contents${pathSuffix}?ref=${branch}`, {headers:{Authorization:"Bearer "+(localStorage.getItem("token")||"")},cache:"no-store"});
+      if(!response.ok)throw new Error("Репозиторий недоступен");
             const data = await response.json();
             setFiles(Array.isArray(data) ? data : []);
             setCurrentPath(path);
