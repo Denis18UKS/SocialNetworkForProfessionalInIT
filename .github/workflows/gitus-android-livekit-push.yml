@@ -1,0 +1,152 @@
+name: GITUS Android LiveKit push verification
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [GITUS]
+    paths:
+      - "android-app/**"
+      - ".github/workflows/gitus-android-livekit-push.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: socialbird-gitus-livekit-push
+  cancel-in-progress: true
+
+jobs:
+  build-android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout GITUS
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Apply native Android runtime, FCM, update, C-Party and Call V4 integration
+        run: |
+          node --check deploy/apply-android-runtime-fixes.mjs
+          node --check deploy/apply-native-fcm-android.mjs
+          node --check deploy/apply-android-update-awareness.mjs
+          node --check deploy/apply-cparty-android-deeplink.mjs
+          node --check deploy/apply-android-forced-updater.mjs
+          node --check deploy/apply-android-call-system-v4.mjs
+          node deploy/apply-android-runtime-fixes.mjs
+          node deploy/apply-native-fcm-android.mjs
+          node deploy/apply-android-update-awareness.mjs
+          node deploy/apply-cparty-android-deeplink.mjs
+          node deploy/apply-android-forced-updater.mjs
+          node deploy/apply-android-call-system-v4.mjs
+          grep -q "NATIVE_ANDROID_RUNTIME: initialize-runtime" android-app/app/src/main/java/io/itbird/socialbird/MainActivity.java
+          grep -q "NATIVE_ANDROID_RUNTIME: answer-intent" android-app/app/src/main/java/io/itbird/socialbird/MainActivity.java
+          grep -q "itbird-native-answer-call" android-app/app/src/main/java/io/itbird/socialbird/MainActivity.java
+          grep -q "NATIVE_ANDROID_RUNTIME: web-fullscreen" android-app/app/src/main/java/io/itbird/socialbird/MainActivity.java
+          grep -q "ANDROID_CALL_SYSTEM_V4: speaker-js-bridge" android-app/app/src/main/java/io/itbird/socialbird/MainActivity.java
+          grep -q "NATIVE_FCM_PUSH" android-app/app/src/main/java/io/itbird/socialbird/MainActivity.java
+          grep -q "ANDROID_UPDATE_AWARENESS: expose-version-code" android-app/app/src/main/java/io/itbird/socialbird/MainActivity.java
+          grep -q "CPARTY_ANDROID_DEEPLINK_V1: canonical-socialbird-origin" android-app/app/src/main/java/io/itbird/socialbird/MainActivity.java
+          grep -q "NATIVE_FORCED_UPDATE_V1: launch-gate" android-app/app/src/main/java/io/itbird/socialbird/MainActivity.java
+          grep -q "NATIVE_FORCED_UPDATE_V1: stable-release-manifest" android-app/app/src/main/java/io/itbird/socialbird/NativeUpdateManager.java
+          grep -q 'SITE_ORIGIN = "https://socialbird.ru"' android-app/app/src/main/java/io/itbird/socialbird/MainActivity.java
+          grep -q "SocialBirdFirebaseMessagingService" android-app/app/src/main/AndroidManifest.xml
+          grep -q "CallControlActivity" android-app/app/src/main/AndroidManifest.xml
+          grep -q 'android:scheme="socialbird-call"' android-app/app/src/main/AndroidManifest.xml
+          grep -q "android.permission.CAMERA" android-app/app/src/main/AndroidManifest.xml
+          grep -q "android.permission.RECORD_AUDIO" android-app/app/src/main/AndroidManifest.xml
+          grep -q "android.permission.MODIFY_AUDIO_SETTINGS" android-app/app/src/main/AndroidManifest.xml
+          grep -q "android.permission.REQUEST_INSTALL_PACKAGES" android-app/app/src/main/AndroidManifest.xml
+          grep -q "firebase-messaging" android-app/app/build.gradle
+          grep -q LiveKitNotificationActionReceiver android-app/app/src/main/AndroidManifest.xml
+          grep -q 'sb_call_id=' android-app/app/src/main/java/io/itbird/socialbird/SocialBirdFirebaseMessagingService.java
+
+      - name: Require Firebase Android configuration
+        env:
+          FIREBASE_PROJECT_ID: ${{ vars.SOCIALBIRD_FIREBASE_PROJECT_ID }}
+          FIREBASE_APP_ID: ${{ vars.SOCIALBIRD_FIREBASE_APP_ID }}
+          FIREBASE_API_KEY: ${{ vars.SOCIALBIRD_FIREBASE_API_KEY }}
+          FIREBASE_SENDER_ID: ${{ vars.SOCIALBIRD_FIREBASE_SENDER_ID }}
+        run: |
+          test -n "$FIREBASE_PROJECT_ID" || { echo "Missing repository variable SOCIALBIRD_FIREBASE_PROJECT_ID"; exit 2; }
+          test -n "$FIREBASE_APP_ID" || { echo "Missing repository variable SOCIALBIRD_FIREBASE_APP_ID"; exit 2; }
+          test -n "$FIREBASE_API_KEY" || { echo "Missing repository variable SOCIALBIRD_FIREBASE_API_KEY"; exit 2; }
+          test -n "$FIREBASE_SENDER_ID" || { echo "Missing repository variable SOCIALBIRD_FIREBASE_SENDER_ID"; exit 2; }
+          echo "Firebase Android push configuration is present."
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Configure preinstalled Android SDK
+        shell: bash
+        run: |
+          test -n "${ANDROID_SDK_ROOT:-}" || export ANDROID_SDK_ROOT="/usr/local/lib/android/sdk"
+          test -d "$ANDROID_SDK_ROOT" || { echo "Android SDK not found at $ANDROID_SDK_ROOT"; exit 4; }
+          SDKMANAGER="$(find "$ANDROID_SDK_ROOT/cmdline-tools" -type f -name sdkmanager 2>/dev/null | sort -V | tail -n 1)"
+          test -x "$SDKMANAGER" || { echo "sdkmanager not found in preinstalled Android SDK"; exit 4; }
+          echo "$(dirname "$SDKMANAGER")" >> "$GITHUB_PATH"
+          echo "ANDROID_HOME=$ANDROID_SDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$ANDROID_SDK_ROOT" >> "$GITHUB_ENV"
+          "$SDKMANAGER" --version
+          yes | "$SDKMANAGER" --licenses >/dev/null || true
+
+      - name: Install Android 35 platform
+        shell: bash
+        run: |
+          SDKMANAGER="$(command -v sdkmanager)"
+          set +o pipefail
+          yes | "$SDKMANAGER" "platforms;android-35" "build-tools;35.0.0"
+          SDK_STATUS=${PIPESTATUS[1]}
+          set -o pipefail
+          exit "$SDK_STATUS"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+
+      - name: Restore existing sideload signing key without replacing it
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.android/debug.keystore
+          key: socialbird-android-sideload-key-v1
+
+      - name: Check whether an in-place update can be signed
+        id: signing
+        run: |
+          if [ -f ~/.android/debug.keystore ] && keytool -list -keystore ~/.android/debug.keystore -storepass android -alias androiddebugkey >/dev/null; then
+            echo "stable=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "stable=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::Existing signing key unavailable; compile only, no replacement APK."
+          fi
+      - name: Compile Android and build only with existing signing key
+        env:
+          SOCIALBIRD_VERSION_CODE: ${{ github.run_number }}
+          SOCIALBIRD_VERSION_NAME: 1.2.${{ github.run_number }}
+          SOCIALBIRD_FIREBASE_PROJECT_ID: ${{ vars.SOCIALBIRD_FIREBASE_PROJECT_ID }}
+          SOCIALBIRD_FIREBASE_APP_ID: ${{ vars.SOCIALBIRD_FIREBASE_APP_ID }}
+          SOCIALBIRD_FIREBASE_API_KEY: ${{ vars.SOCIALBIRD_FIREBASE_API_KEY }}
+          SOCIALBIRD_FIREBASE_SENDER_ID: ${{ vars.SOCIALBIRD_FIREBASE_SENDER_ID }}
+        run: |
+          if [ "${{ steps.signing.outputs.stable }}" = true ]; then
+            gradle -p android-app assembleDebug --no-daemon --stacktrace
+          else
+            gradle -p android-app :app:compileDebugJavaWithJavac --no-daemon --stacktrace
+          fi
+
+
+      - name: Upload signed test APK without publishing or forcing updates
+        if: steps.signing.outputs.stable == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: SocialBIRD-GITUS-LiveKit-Push
+          path: android-app/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
