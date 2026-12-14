@@ -3,7 +3,7 @@ const fs = require('fs');
 const jwt = require('jsonwebtoken');
 
 const ADMIN_CODE_TTL_SECONDS = 5 * 60;
-const ADMIN_SESSION_TTL = '30m';
+const ADMIN_SESSION_TTL = '12h'; // GITUS_ADMIN_SESSION_V2
 const ADMIN_CODE_COOLDOWN_SECONDS = 60;
 
 const toMysqlDate = (date) => date.toISOString().slice(0, 19).replace('T', ' ');
@@ -112,7 +112,7 @@ const registerAdminDesktop = ({ app, db, transporter, getOnlineUserIds }) => {
 
     app.get('/admin/desktop/status', async (req, res) => {
         await ensureSchema();
-        res.json({ enabled: true, twoFactorRequired: true, sessionMinutes: 30 });
+        res.json({ enabled: true, twoFactorRequired: true, sessionMinutes: 720 });
     });
 
     app.post('/admin/desktop/request-code', verifyNormalAdminToken, async (req, res) => {
@@ -216,7 +216,7 @@ const registerAdminDesktop = ({ app, db, transporter, getOnlineUserIds }) => {
             await audit(admin.id, 'desktop_login', 'admin', admin.id);
             return res.json({
                 token: desktopToken,
-                expiresInSeconds: 30 * 60,
+                expiresInSeconds: 12 * 60 * 60,
                 admin: { id: admin.id, username: admin.username, email: admin.email },
             });
         } catch (error) {
