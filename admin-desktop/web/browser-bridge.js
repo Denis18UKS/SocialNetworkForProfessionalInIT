@@ -106,7 +106,6 @@
     getGuestHistory:()=>admin('/admin/desktop/guest-history'),
     createGuestHistory:p=>admin('/admin/desktop/guest-history/create','POST',p),
     previewGuestHistory:p=>admin('/admin/desktop/guest-history/preview','POST',p),
-    consentGuestHistory:p=>admin('/admin/desktop/guest-history/consent','POST',p),
     restoreGuestHistory:p=>admin('/admin/desktop/guest-history/restore','POST',p),
     exportGuestHistory:async id=>{if(!/^[a-f0-9-]{36}$/.test(String(id)))throw Error('Некорректный архив');const data=await admin('/admin/desktop/guest-history/'+id+'/export');const url=URL.createObjectURL(new Blob([JSON.stringify(data)],{type:'application/json'}));const a=document.createElement('a');a.href=url;a.download='socialbird-guest-'+id+'.json';document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);return {ok:true};},
     getGuestInvites:()=>admin('/admin/desktop/guest-invites'),

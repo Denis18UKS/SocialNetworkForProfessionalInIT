@@ -24,7 +24,6 @@ const createGuestHistory=({app,db,admin,wrap,transporter})=>{
   if(!finalizedColumns.length)await db.query("ALTER TABLE sb_guest_history_archives ADD COLUMN finalized BOOLEAN NOT NULL DEFAULT FALSE");
   await db.query("CREATE TABLE IF NOT EXISTS sb_guest_history_targets (guest_id BIGINT UNSIGNED PRIMARY KEY,target_id BIGINT UNSIGNED NOT NULL,admin_id BIGINT UNSIGNED NOT NULL,reason VARCHAR(500) NOT NULL,created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
   await db.query("CREATE TABLE IF NOT EXISTS sb_guest_history_mapping (guest_id BIGINT UNSIGNED NOT NULL,scope VARCHAR(8) NOT NULL,source_chat BIGINT UNSIGNED NOT NULL,source_message BIGINT UNSIGNED NOT NULL,target_chat BIGINT UNSIGNED NOT NULL,target_message BIGINT UNSIGNED NOT NULL,PRIMARY KEY(guest_id,scope,source_chat,source_message)) ENGINE=InnoDB");
-  await db.query("CREATE TABLE IF NOT EXISTS sb_guest_history_consent (id CHAR(36) PRIMARY KEY,admin_id BIGINT UNSIGNED NOT NULL,guest_id BIGINT UNSIGNED NOT NULL,target_id BIGINT UNSIGNED NOT NULL,signature CHAR(64) NOT NULL,code_hash CHAR(64) NOT NULL,expires BIGINT UNSIGNED NOT NULL,attempts INT NOT NULL DEFAULT 0,created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,KEY(target_id,created_at)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
   await db.query("CREATE TABLE IF NOT EXISTS sb_guest_history_audit (id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,admin_id BIGINT UNSIGNED NOT NULL,guest_id BIGINT UNSIGNED NOT NULL,target_id BIGINT UNSIGNED NULL,action_name VARCHAR(32) NOT NULL,details_json TEXT NULL,created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
  })();schema.catch(()=>schema=null);}return schema;};
  const audit=(conn,actor,guest,target,action,details)=>conn.query('INSERT INTO sb_guest_history_audit(admin_id,guest_id,target_id,action_name,details_json) VALUES(?,?,?,?,?)',[actor,guest,target,action,JSON.stringify(details||{})]);
@@ -69,7 +68,7 @@ const createGuestHistory=({app,db,admin,wrap,transporter})=>{
   if(g&&Number(g.converted)&&target!==guest)fail(409,'Гость уже преобразован в постоянный аккаунт.');
   if(g&&!Number(g.converted)&&!ended(g))fail(409,'Сначала завершите гостевой доступ.');
   const [[u]]=await conn.query("SELECT u.id,u.username,u.email,u.isBlocked,g.converted FROM users u LEFT JOIN sb_guest_accounts g ON g.user_id=u.id WHERE u.id=?",[target]);
-  if(!u||!u.email||u.isBlocked==='заблокирован'||u.converted!==null&&u.converted!==undefined&&!Number(u.converted))fail(400,'Нужен действующий зарегистрированный аккаунт с электронной почтой.');
+  if(!u||u.isBlocked==='заблокирован'||u.converted!==null&&u.converted!==undefined&&!Number(u.converted))fail(400,'Нужен действующий зарегистрированный аккаунт.');
   const [[mapped]]=await conn.query('SELECT target_id FROM sb_guest_history_targets WHERE guest_id=?',[guest]);
   if(mapped&&Number(mapped.target_id)!==target)fail(409,'История уже назначена другому аккаунту.');
   return u;
@@ -108,15 +107,6 @@ const createGuestHistory=({app,db,admin,wrap,transporter})=>{
   const {payload:p}=await load(req.body),target=id(req.body?.targetId),u=await targetInfo(db,p,target),plan=await getPlan(db,p,target);
   await audit(db,actor,p.guestId,target,'preview',{count:plan.count});res.json({guestId:p.guestId,nickname:p.nickname,targetId:target,targetName:u.username,...plan,limitations:p.limitations});
  }));
- app.post('/admin/desktop/guest-history/consent',route(async(req,res,actor)=>{
-  const {payload:p,signature}=await load(req.body),target=id(req.body?.targetId),u=await targetInfo(db,p,target);
-  if(!transporter)fail(503,'Почтовый сервис не настроен');
-  const [[recent]]=await db.query('SELECT id FROM sb_guest_history_consent WHERE target_id=? AND created_at>DATE_SUB(NOW(),INTERVAL 60 SECOND) LIMIT 1',[target]);if(recent)fail(429,'Повторный код доступен через минуту');
-  const challenge=crypto.randomUUID(),code=String(crypto.randomInt(100000,1000000)),expires=Math.floor(Date.now()/1000)+600;
-  await db.query('INSERT INTO sb_guest_history_consent(id,admin_id,guest_id,target_id,signature,code_hash,expires) VALUES(?,?,?,?,?,?,?)',[challenge,actor,p.guestId,target,signature,digest(challenge+':'+code),expires]);
-  try{await transporter.sendMail({from:process.env.SMTP_FROM||process.env.SMTP_USER,to:u.email,subject:'SocialBird: согласие на перенос гостевой переписки',text:'Запрошен перенос переписки гостевого аккаунта #'+p.guestId+' в ваш постоянный аккаунт #'+target+'. Если это ваш прежний аккаунт и вы согласны, сообщите проверенному администратору код '+code+'. Код действителен 10 минут. Если вы не давали согласия, не передавайте код.'});}catch(e){await db.query('DELETE FROM sb_guest_history_consent WHERE id=?',[challenge]);fail(503,'Не удалось отправить код согласия');}
-  await audit(db,actor,p.guestId,target,'consent_requested',{});res.json({challenge,expiresAt:expires});
- }));
  const restoreMetadata=async(conn,d,old,newId,dest,guest,target,live)=>{
   const info=tableInfo(d.scope);
   const items=[['pins',info.pins,'user_id,message_id,created_at'],['reactions','chat_message_reactions','scope,chat_id,message_id,user_id,reaction_key,created_at'],['receipts','chat_message_receipts','scope,chat_id,message_id,user_id,delivered_at,read_at']];
@@ -139,14 +129,11 @@ const createGuestHistory=({app,db,admin,wrap,transporter})=>{
  };
  app.post('/admin/desktop/guest-history/restore',route(async(req,res,actor)=>{
   const b=req.body||{},target=id(b.targetId),{payload:p,signature}=await load(b),guest=id(p.guestId),reason=typeof b.reason==='string'?b.reason.trim():'';
-  if(b.verifiedOwnership!==true||reason.length<10||reason.length>500||!/^\d{6}$/.test(String(b.code||''))||!/^[-a-f0-9]{36}$/.test(String(b.challenge||'')))fail(400,'Подтвердите проверку личности и укажите код и основание');
+  if(b.verifiedOwnership!==true||reason.length<10||reason.length>500)fail(400,'Подтвердите проверку принадлежности аккаунтов и укажите основание');
   const conn=await db.getConnection();let locked=false,transaction=false;
   try{
    const [[lock]]=await conn.query('SELECT GET_LOCK(?,10) AS acquired',['sb_guest_history:'+guest]);if(!Number(lock.acquired))fail(409,'Перенос уже выполняется');locked=true;
    await targetInfo(conn,p,target);
-   const [[challenge]]=await conn.query('SELECT * FROM sb_guest_history_consent WHERE id=? AND admin_id=? AND guest_id=? AND target_id=? AND signature=?',[b.challenge,actor,guest,target,signature]);
-   if(!challenge||Number(challenge.expires)<=Date.now()/1000||Number(challenge.attempts)>=5)fail(403,'Код согласия истёк');
-   if(!secureEqual(challenge.code_hash,digest(b.challenge+':'+String(b.code)))){await conn.query('UPDATE sb_guest_history_consent SET attempts=attempts+1 WHERE id=?',[b.challenge]);fail(403,'Неверный код согласия');}
    const plan=await getPlan(conn,p,target);if(!plan.count)fail(409,'Нет доступных сообщений для переноса');
    await conn.beginTransaction();transaction=true;
    await conn.query('INSERT IGNORE INTO sb_guest_history_targets(guest_id,target_id,admin_id,reason) VALUES(?,?,?,?)',[guest,target,actor,reason]);
@@ -178,7 +165,7 @@ const createGuestHistory=({app,db,admin,wrap,transporter})=>{
     }
     for(const m of created)if(m.oldReply){let newReply=mapping.get(Number(m.oldReply));if(!newReply&&d.scope==='group'){const [[existing]]=await conn.query('SELECT id FROM group_chat_messages WHERE id=? AND group_chat_id=? AND COALESCE(is_deleted,0)=0',[m.oldReply,dest]);newReply=existing?.id;}await conn.query('UPDATE '+info.table+' SET reply_to_id=? WHERE id=? AND '+info.col+'=?',[newReply||null,m.id,dest]);}
    }
-   await conn.query('DELETE FROM sb_guest_history_consent WHERE id=?',[b.challenge]);await audit(conn,actor,guest,target,'restore',{reason,moved,restored,duplicates,skipped});await conn.commit();transaction=false;
+   await audit(conn,actor,guest,target,'restore',{reason,moved,restored,duplicates,skipped});await conn.commit();transaction=false;
    res.json({moved,restored,duplicates,skipped});
   }catch(e){if(transaction)await conn.rollback();throw e;}finally{try{if(locked)await conn.query('SELECT RELEASE_LOCK(?)',['sb_guest_history:'+guest]);}finally{conn.release();}}
  }));

@@ -387,7 +387,7 @@ app.on('activate', () => {
 
 /* GITUS_GUEST_HISTORY_V1: privileged methods, restricted to desktop session. */
 ipcMain.handle('admin:guest-history-list',()=>request('/admin/desktop/guest-history',{token:requireDesktopSession()}));
-for(const [action,path] of [['create','create'],['preview','preview'],['consent','consent'],['restore','restore']]){
+for(const [action,path] of [['create','create'],['preview','preview'],['restore','restore']]){
  ipcMain.handle('admin:guest-history-'+action,(_e,body)=>request('/admin/desktop/guest-history/'+path,{method:'POST',token:requireDesktopSession(),body,timeoutMs:120000}));
 }
 ipcMain.handle('admin:guest-history-export',async(_e,archiveId)=>{

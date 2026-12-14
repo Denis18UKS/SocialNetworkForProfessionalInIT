@@ -12,7 +12,6 @@ contextBridge.exposeInMainWorld('socialBirdAdmin', Object.freeze({
   getGuestHistory:()=>ipcRenderer.invoke('admin:guest-history-list'),
   createGuestHistory:p=>ipcRenderer.invoke('admin:guest-history-create',p),
   previewGuestHistory:p=>ipcRenderer.invoke('admin:guest-history-preview',p),
-  consentGuestHistory:p=>ipcRenderer.invoke('admin:guest-history-consent',p),
   restoreGuestHistory:p=>ipcRenderer.invoke('admin:guest-history-restore',p),
   exportGuestHistory:id=>ipcRenderer.invoke('admin:guest-history-export',id),
   getGuestInvites: () => ipcRenderer.invoke('admin:guest-invites'),
