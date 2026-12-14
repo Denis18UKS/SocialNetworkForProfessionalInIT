@@ -39,6 +39,10 @@ function register({app,db,verifyToken,nativeDispatch,webPush:injected,config:inj
   const [[u]]=await db.query('SELECT id,isBlocked FROM users WHERE id=?',[p.uid]);if(!u||u.isBlocked==='заблокирован')fail(403,'Доступ отозван.');
   res.json({ok:await decline(p.callId,p.uid)});
  }));
+ app.post('/livekit/push/native-decline',verifyToken,wrap(async(req,res)=>{
+  const uid=await user(req),id=String(req.body?.callId||'');if(!validId(id))fail(400,'Некорректный звонок.');
+  res.json({ok:await decline(id,uid)});
+ }));
  // Serialize notifications per call so an end event cannot overtake the corresponding invite.
  const queues=new Map();
  function dispatch(type,c,targets){
