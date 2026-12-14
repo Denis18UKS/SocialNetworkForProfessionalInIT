@@ -74,7 +74,8 @@ healthy=0; for attempt in {1..30}; do if curl -fsS --max-time 3 http://127.0.0.1
 for route in /admin/desktop/session /admin/desktop/cinema/uploads/00000000-0000-0000-0000-000000000000; do code=$(curl -sS --max-time 10 -o /dev/null -w "%{http_code}" "http://127.0.0.1:5000$route"); [[ "$code" == 401 || "$code" == 403 ]] || { echo "$route returned $code" >&2; exit 1; }; done
 echo "[5/5] Installing admin web assets without rebuilding other pages"
 for dest in public/admin-console dist/admin-console; do rm -rf "$APP/$dest"; cp -a "$stage/public/admin-console" "$APP/$dest"; find "$APP/$dest" -type d -exec chmod 755 {} +; find "$APP/$dest" -type f -exec chmod 644 {} +; done
-curl -fsS --max-time 10 --resolve socialbird.ru:443:127.0.0.1 https://socialbird.ru/admin-console/browser-bridge.js | grep -q GITUS_ADMIN_UPLOAD_V2
+curl -fsS --max-time 10 --resolve socialbird.ru:443:127.0.0.1 https://socialbird.ru/admin-console/browser-bridge.js -o "$stage/served-bridge.js"
+grep -Fq GITUS_ADMIN_UPLOAD_V2 "$stage/served-bridge.js"
 echo "GITUS_ADMIN_SESSION_UPLOAD_OK: $ref"
 echo "Backup: $backup"
 echo "Admin session: 12h. Existing videos and chunks preserved. Browser resume requires selecting the same file. No S3 changes."
