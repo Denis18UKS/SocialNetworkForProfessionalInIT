@@ -37,6 +37,39 @@ const createGuestHistory=({app,db,admin,wrap,transporter})=>{
   for(const [key,table,columns] of [['reactions','chat_message_reactions','message_id,user_id,reaction_key,created_at'],['receipts','chat_message_receipts','message_id,user_id,delivered_at,read_at']])if(await hasTable(conn,table)){const [p]=await conn.query('SELECT '+columns+' FROM '+table+' WHERE scope=? AND chat_id=? AND message_id IN (?)',[scope,chat,ids]);out[key]=p;}
   return out;
  };
+
+ // Account-owned data: never migrate authentication, tokens, roles or group privileges.
+ const authoredTables=[['forums','user_id'],['forum_answers','user_id'],['forum_answer_comments','user_id'],['posts','author_id']];
+ const collectAccountData=async(conn,guest)=>{
+  const [friends]=await conn.query('SELECT id,user_id,friend_id,status,created_at,updated_at FROM friends WHERE user_id=? OR friend_id=? ORDER BY id',[guest,guest]);
+  const [blocks]=await conn.query('SELECT blocker_id,blocked_id,created_at FROM user_blacklist WHERE blocker_id=? OR blocked_id=?',[guest,guest]);
+  const authored={};for(const [table,col] of authoredTables){const [rows]=await conn.query('SELECT id FROM '+table+' WHERE '+col+'=? ORDER BY id',[guest]);authored[table]=rows.map(r=>Number(r.id));}
+  return {friends,blocks,authored};
+ };
+ const accountCounts=a=>({friends:a?.friends?.length||0,blocks:a?.blocks?.length||0,publications:authoredTables.reduce((n,[table])=>n+(a?.authored?.[table]?.length||0),0)});
+ const transferAccountData=async(conn,p,guest,target)=>{
+  const out={friends:0,blocks:0,publications:0,conflicts:0};
+  if(guest===target||!p.accountData)return out;
+  // A block is always preserved; it takes precedence over friendship.
+  // Read live rows instead of reviving relations removed by the other participant since export.
+  for(const old of p.accountData.blocks||[]){
+   const a=Number(old.blocker_id),b=Number(old.blocked_id);if(a!==guest&&b!==guest)continue;
+   const [[live]]=await conn.query('SELECT * FROM user_blacklist WHERE blocker_id=? AND blocked_id=? FOR UPDATE',[a,b]);if(!live)continue;
+   const x=remapUser(a,guest,target),y=remapUser(b,guest,target);if(x===y){out.conflicts++;continue;}
+   const [created]=await conn.query('INSERT IGNORE INTO user_blacklist(blocker_id,blocked_id,created_at) VALUES(?,?,?)',[x,y,live.created_at]);out.blocks+=Number(created.affectedRows);
+  }
+  for(const old of p.accountData.friends||[]){
+   const [[live]]=await conn.query('SELECT * FROM friends WHERE id=? FOR UPDATE',[old.id]);if(!live)continue;
+   const a=Number(live.user_id),b=Number(live.friend_id);if(a!==guest&&b!==guest)continue;
+   const x=remapUser(a,guest,target),y=remapUser(b,guest,target);if(x===y){out.conflicts++;continue;}
+   const [[block]]=await conn.query('SELECT id FROM user_blacklist WHERE (blocker_id=? AND blocked_id=?) OR (blocker_id=? AND blocked_id=?) LIMIT 1',[x,y,y,x]);if(block){out.conflicts++;continue;}
+   const [existing]=await conn.query('SELECT id FROM friends WHERE (user_id=? AND friend_id=?) OR (user_id=? AND friend_id=?) FOR UPDATE',[x,y,y,x]);if(existing.length){out.conflicts++;continue;}
+   const [updated]=await conn.query('UPDATE friends SET user_id=?,friend_id=?,updated_at=? WHERE id=?',[x,y,live.updated_at,live.id]);out.friends+=Number(updated.affectedRows);
+  }
+  for(const [table,col] of authoredTables){const ids=p.accountData.authored?.[table]||[];if(ids.length){const [updated]=await conn.query('UPDATE '+table+' SET '+col+'=?,updated_at=updated_at WHERE '+col+'=? AND id IN (?)',[target,guest,ids]);out.publications+=Number(updated.affectedRows);}}
+  return out;
+ };
+
  const snapshot=async(guest,actor=0)=>{
   await ensure();const conn=await db.getConnection();try{await conn.beginTransaction();
    const g=await getGuest(conn,guest);if(!g||Number(g.converted))fail(404,'Гостевой аккаунт недоступен для нового архива');
@@ -49,7 +82,7 @@ const createGuestHistory=({app,db,admin,wrap,transporter})=>{
     total+=rows.length;if(total>10000)fail(413,'Архив превышает лимит 10 000 сообщений');
     if(rows.length)dialogs.push({scope,chatId:Number(c.id),peerId:peer,name:c.name,messages:rows.map(selectFields),...await collectMetadata(conn,scope,c.id,rows)});
    }
-   const payload={version:1,guestId:guest,nickname:g.nickname,createdAt:new Date().toISOString(),dialogs,limitations:['Вложения сохраняются как ссылки на существующие файлы','В группах переносятся сообщения гостя; постоянный аккаунт должен уже быть участником','Диалоги с ранее очищенной целевой историей требуют ручной проверки']};
+   const payload={version:1,guestId:guest,nickname:g.nickname,createdAt:new Date().toISOString(),dialogs,accountData:await collectAccountData(conn,guest),limitations:['Вложения сохраняются как ссылки на существующие файлы','В группах переносятся сообщения гостя; постоянный аккаунт должен уже быть участником','Диалоги с ранее очищенной целевой историей требуют ручной проверки','Друзья, блокировки и авторские публикации переносятся из сохранившихся записей базы; конфликтующие связи пропускаются','Пароли, токены, роли, GitHub-привязки и права в группах не переносятся']};
    const envelope=pack(payload);unpack(envelope);
    const archiveId=crypto.randomUUID();
    await conn.query('INSERT INTO sb_guest_history_archives(id,guest_id,nickname,body,signature,dialog_count,message_count,finalized) VALUES(?,?,?,?,?,?,?,?)',[archiveId,guest,g.nickname,envelope.body,envelope.signature,dialogs.length,total,Boolean(ended(g))]);
@@ -93,7 +126,7 @@ const createGuestHistory=({app,db,admin,wrap,transporter})=>{
    if(dst){const clearTable=scope==='group'?'group_chat_clears':'chat_clears',col=tableInfo(scope).col;const [clears]=await conn.query('SELECT cleared_at FROM '+clearTable+' WHERE '+col+'=? AND user_id IN (?)',[dst,scope==='personal'?[target,Number(d.peerId)]:[target]]);if(clears.some(clear=>d.messages.some(m=>new Date(m.created_at)<=new Date(clear.cleared_at)))){dialogs.push({...step,skip:'В целевом диалоге ранее очищена история'});continue;}}
    count+=d.messages.length;dialogs.push({...step,destination:dst,merge:Boolean(dst)});
   }
-  return {dialogs,count};
+  return {dialogs,count,accountData:accountCounts(p.accountData)};
  };
  const route=fn=>wrap(async(req,res)=>{const actor=await admin(req);await ensure();await fn(req,res,actor);});
  app.get('/admin/desktop/guest-history',route(async(req,res)=>{const [rows]=await db.query('SELECT id,guest_id,nickname,dialog_count,message_count,created_at FROM sb_guest_history_archives ORDER BY created_at DESC LIMIT 500');res.json(rows);}));
@@ -134,7 +167,7 @@ const createGuestHistory=({app,db,admin,wrap,transporter})=>{
   try{
    const [[lock]]=await conn.query('SELECT GET_LOCK(?,10) AS acquired',['sb_guest_history:'+guest]);if(!Number(lock.acquired))fail(409,'Перенос уже выполняется');locked=true;
    await targetInfo(conn,p,target);
-   const plan=await getPlan(conn,p,target);if(!plan.count)fail(409,'Нет доступных сообщений для переноса');
+   const plan=await getPlan(conn,p,target);if(!plan.count&&!Object.values(plan.accountData).some(Boolean))fail(409,'Нет доступных данных для переноса');
    await conn.beginTransaction();transaction=true;
    await conn.query('INSERT IGNORE INTO sb_guest_history_targets(guest_id,target_id,admin_id,reason) VALUES(?,?,?,?)',[guest,target,actor,reason]);
    const [[mappingTarget]]=await conn.query('SELECT target_id FROM sb_guest_history_targets WHERE guest_id=? FOR UPDATE',[guest]);if(Number(mappingTarget.target_id)!==target)fail(409,'История уже назначена другому аккаунту');
@@ -165,8 +198,9 @@ const createGuestHistory=({app,db,admin,wrap,transporter})=>{
     }
     for(const m of created)if(m.oldReply){let newReply=mapping.get(Number(m.oldReply));if(!newReply&&d.scope==='group'){const [[existing]]=await conn.query('SELECT id FROM group_chat_messages WHERE id=? AND group_chat_id=? AND COALESCE(is_deleted,0)=0',[m.oldReply,dest]);newReply=existing?.id;}await conn.query('UPDATE '+info.table+' SET reply_to_id=? WHERE id=? AND '+info.col+'=?',[newReply||null,m.id,dest]);}
    }
-   await audit(conn,actor,guest,target,'restore',{reason,moved,restored,duplicates,skipped});await conn.commit();transaction=false;
-   res.json({moved,restored,duplicates,skipped});
+   const accountData=await transferAccountData(conn,p,guest,target);
+   await audit(conn,actor,guest,target,'restore',{reason,moved,restored,duplicates,skipped,accountData});await conn.commit();transaction=false;
+   res.json({moved,restored,duplicates,skipped,accountData});
   }catch(e){if(transaction)await conn.rollback();throw e;}finally{try{if(locked)await conn.query('SELECT RELEASE_LOCK(?)',['sb_guest_history:'+guest]);}finally{conn.release();}}
  }));
  let scanning=false;
