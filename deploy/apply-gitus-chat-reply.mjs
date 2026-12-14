@@ -35,11 +35,13 @@ function patchPage(s,group){
  else s=required(s,/<ChatMessageText text=\{translatedMessages\[msg.id\] \|\| msg.message\}[^>]*\/>/,'<ChatMessageText text={expression ? msg.message : translatedMessages[msg.id] || msg.message} largeEmoji={expression && !msg.sticker_id} />');
  s=s.replace("<div className=\"text-xs opacity-70\">{msg.message}</div>",'<div className="text-xs opacity-70"><ChatMessageText text={msg.message} /></div>');
  s=s.replaceAll("messageTranscriptions[msg.id] && (","!expression && messageTranscriptions[msg.id] && (").replaceAll("translatedMessages[msg.id] && translatedMessages[msg.id] !== msg.message && (","!expression && translatedMessages[msg.id] && translatedMessages[msg.id] !== msg.message && (");
- s=required(s,`{msg.message && (!isVoiceMessage(msg) || revealedVoiceTextIds[msg.id]) && (`,`{(!msg.sticker_id || msg.is_deleted) && msg.message && (!isVoiceMessage(msg) || revealedVoiceTextIds[msg.id]) && (`);
+ // Find the actual text wrapper, preserving existing voice/deletion conditions.
+ const messageGate=/\{([^\n{}]*\bmsg\.message\b[^\n{}]*?)\s*&&\s*\(\s*(?=<div className="space-y-1[^"]*">)/;
+ s=required(s,messageGate,(_whole,condition)=>'{(!msg.sticker_id || msg.is_deleted) && '+condition.trim()+' && (\n                                                    ');
  s=s.replaceAll("msg.user_id === currentUser?.id ? 'text-white/70","!expression && msg.user_id === currentUser?.id ? 'text-white/70");
  s=required(s,'<div className="flex items-center gap-2 ml-2">\n                                                        <button','<div className="flex items-center gap-2 ml-2">\n                                                        {!msg.is_deleted && <ReplyAction onClick={() => setReplyTarget(msg)} />}\n                                                        <button');
- const composer='<div className="flex min-w-0 items-end gap-1.5 sm:gap-2">';
- s=required(s,composer,`{replyTarget && Number(replyTarget.${chatField}) === ${active} && <ReplyComposer message={replyTarget} onCancel={() => setReplyTarget(null)} onJump={() => scrollToMessage(replyTarget.id)} />}\n                                    ${composer}`);
+ const composer=/<div(?: data-composer-controls="true")? className="flex min-w-0 items-end gap-1\.5 sm:gap-2">/;
+ s=required(s,composer,`{replyTarget && Number(replyTarget.${chatField}) === ${active} && <ReplyComposer message={replyTarget} onCancel={() => setReplyTarget(null)} onJump={() => scrollToMessage(replyTarget.id)} />}\n                                    <div className="flex min-w-0 items-end gap-1.5 sm:gap-2">`);
  return s;
 }
 function patchBackend(s){
@@ -69,6 +71,6 @@ function patchStickers(s){
 }
 function patchStickerClient(s){if(s.includes("replyToId?:"))return s;s=required(s,'chatId: number, stickerId: number) =>','chatId: number, stickerId: number, replyToId?: number | null) =>');return required(s,'JSON.stringify({ scope, chatId, stickerId })','JSON.stringify({ scope, chatId, stickerId, replyToId })')}
 const plans = [['src/pages/Chats.tsx',s=>patchPage(s,false)],['src/pages/GroupChats.tsx',s=>patchPage(s,true)],['src/lib/stickers.ts',patchStickerClient],['backend/server.js',patchBackend],['backend/server.production.js',patchBackend],['backend/stickers.js',patchStickers]];
-const updates = plans.filter(([p])=>fs.existsSync(p)).map(([p,fn])=>[p,fn(fs.readFileSync(p,'utf8').replace(/\r\n/g,'\n'))]);
+const updates = plans.filter(([p])=>fs.existsSync(p)).map(([p,fn])=>{try{return [p,fn(fs.readFileSync(p,'utf8').replace(/\r\n/g,'\n'))];}catch(e){throw Error(p+': '+e.message);}});
 for(const [p,s] of updates)fs.writeFileSync(p,s);
 console.log('GITUS_REPLY_V1: applied to '+updates.length+' files');
