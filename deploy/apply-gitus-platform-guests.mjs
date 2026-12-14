@@ -62,13 +62,13 @@ out.set(side,sidebar);
 let ac=read(auth);
 if(!ac.includes('GITUS_PLATFORM_GUEST_AUTH_V1')){
  ac='// GITUS_PLATFORM_GUEST_AUTH_V1\nimport { apiUrl } from "@/lib/settings";\n'+ac;
- ac=replace(ac,'localStorage.removeItem("token");','const guestToken=localStorage.getItem("role")==="guest"?localStorage.getItem("token"):null;\n        if(guestToken)void fetch(apiUrl("/guest/leave"),{method:"POST",headers:{Authorization:"Bearer "+guestToken}}).catch(()=>{});\n        localStorage.removeItem("token");');
+ ac=replace(ac,'localStorage.removeItem("token");','const guestToken=localStorage.getItem("role")==="guest"?localStorage.getItem("token"):null;\n        if(guestToken)void fetch(apiUrl("/guest/leave"),{method:"POST",keepalive:true,headers:{Authorization:"Bearer "+guestToken}}).catch(()=>{});\n        localStorage.removeItem("token");');
 }
 out.set(auth,ac);
 if(fs.existsSync(lk)){
  let l=read(lk);
  if(!l.includes('GITUS_PLATFORM_GUEST_CALLS_V1')){
-  l=replace(l,'const calls = new Map(), busy = new Map(), lastStart = new Map();','// GITUS_PLATFORM_GUEST_CALLS_V1\n  const calls = new Map(), busy = new Map(), lastStart = new Map();\n  const guestAllowed=async(id)=>{const [rows]=await db.query("SELECT g.revoked,g.converted,g.expires,i.revoked AS invite_revoked,i.expires AS invite_expires FROM sb_guest_accounts g JOIN sb_guest_invites i ON i.id=g.invite_id WHERE g.user_id=?",[id]);const g=rows[0];return !g||Number(g.converted)===1||(!Number(g.revoked)&&!Number(g.invite_revoked)&&Math.min(Number(g.expires),Number(g.invite_expires))>Math.floor(Date.now()/1000));};');
+  l=replace(l,'const calls = new Map(), busy = new Map(), lastStart = new Map();','// GITUS_PLATFORM_GUEST_CALLS_V1\n  const calls = new Map(), busy = new Map(), lastStart = new Map();\n  const guestAllowed=async(id)=>{const [rows]=await db.query("SELECT g.revoked,g.converted,g.expires,i.revoked AS invite_revoked,i.expires AS invite_expires,u.isBlocked,u.role FROM sb_guest_accounts g JOIN sb_guest_invites i ON i.id=g.invite_id JOIN users u ON u.id=g.user_id WHERE g.user_id=?",[id]);const g=rows[0];return !g||Number(g.converted)===1||(!Number(g.revoked)&&!Number(g.invite_revoked)&&g.isBlocked!=="заблокирован"&&g.role==="user"&&Math.min(Number(g.expires),Number(g.invite_expires))>Math.floor(Date.now()/1000));};');
   l=replace(l,'await checkMembership(c,id);','await checkMembership(c,id);\n    if(!await guestAllowed(id))throw fail(403,"Гостевая сессия завершена.");');
   l=replace(l,'if(!c.ready)continue;','if(!c.ready)continue;\n        for(const [id,state] of c.members)if(state!=="left"&&!await guestAllowed(id))await leave(c,id);\n        if(!calls.has(c.id))continue;');
  }
@@ -79,7 +79,7 @@ if(fs.existsSync(cp)){
  if(!c.includes('GITUS_PLATFORM_GUEST_STREAM_V1')){
   const pattern=/if\(p\.scope==='cparty-stream'&&p\.room===String\(room\.id\)&&p\.inv===digest\(room\.invite_token\)&&\/\^\\d\+\$\/\.test\(p\.uid\)\)return true;/;
   if(!pattern.test(c))throw Error('Unexpected cinema member stream authorization');
-  c=c.replace(pattern,`if(p.scope==='cparty-stream'&&p.room===String(room.id)&&p.inv===digest(room.invite_token)&&/^\d+$/.test(p.uid)){
+  c=c.replace(pattern,`if(p.scope==='cparty-stream'&&p.room===String(room.id)&&p.inv===digest(room.invite_token)&&/^\\d+$/.test(p.uid)){
     // GITUS_PLATFORM_GUEST_STREAM_V1: check temporary accounts and room permissions on every range.
     const [rows]=await db.query('SELECT g.revoked,g.converted,g.expires,i.revoked AS invite_revoked,i.expires AS invite_expires,u.isBlocked FROM sb_guest_accounts g JOIN sb_guest_invites i ON i.id=g.invite_id JOIN users u ON u.id=g.user_id WHERE g.user_id=?',[p.uid]);
     const g=rows[0];
