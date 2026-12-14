@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 const backend=process.argv[2]||'backend/server.production.js';
 const p='src/pages/MyProfile.tsx',v='src/pages/UsersProfiles.tsx',a='src/App.tsx',side='src/components/AppSidebar.tsx',auth='src/pages/AuthContext.tsx',lk='backend/livekit-calls.cjs',cp='backend/cparty-guests.cjs';
+const login='src/pages/Login.tsx';
 const read=f=>fs.readFileSync(f,'utf8');
 const out=new Map();
 const replace=(s,x,y)=>{if(s.split(x).length!==2)throw Error('Missing/ambiguous integration: '+x.slice(0,120));return s.replace(x,y);};
@@ -21,9 +22,11 @@ if(!b.includes('GITUS_PLATFORM_GUESTS_V1')){
  if(b.split(profile).length!==3)throw Error('Unexpected profile routes');
  b=b.replaceAll(profile,profile+'\n        const guestProfile=await platformGuests.profile(profile,req.user.id);\n        if(guestProfile){res.set("Cache-Control","private, no-store");return res.json(guestProfile);}');
  const guard="const validPassword = await bcrypt.compare(password, users[0].password);";
+ b=replace(b,'FROM users WHERE id != ? ',"FROM users WHERE id != ? AND NOT EXISTS (SELECT 1 FROM sb_guest_accounts g JOIN sb_guest_invites i ON i.id=g.invite_id WHERE g.user_id=users.id AND g.converted=0 AND (g.revoked=1 OR i.revoked=1 OR g.expires<=UNIX_TIMESTAMP() OR i.expires<=UNIX_TIMESTAMP() OR users.isBlocked='заблокирован')) ");
  b=replace(b,guard,"if(await platformGuests.isGuestAccount(users[0].id))return res.status(403).json({message:'Временный аккаунт: используйте гостевую сессию.'});\n        "+guard);
 }
 out.set(backend,b);
+let loginPage=read(login);if(!loginPage.includes('export const ITBirdRules'))loginPage=replace(loginPage,'const ITBirdRules = () => (','export const ITBirdRules = () => (');out.set(login,loginPage);
 for(const f of [p,v]){
  let s=read(f);
  if(!s.includes('GITUS_PLATFORM_GUEST_PROFILE_V1')){
@@ -68,7 +71,7 @@ out.set(auth,ac);
 if(fs.existsSync(lk)){
  let l=read(lk);
  if(!l.includes('GITUS_PLATFORM_GUEST_CALLS_V1')){
-  l=replace(l,'const calls = new Map(), busy = new Map(), lastStart = new Map();','// GITUS_PLATFORM_GUEST_CALLS_V1\n  const calls = new Map(), busy = new Map(), lastStart = new Map();\n  const guestAllowed=async(id)=>{const [rows]=await db.query("SELECT g.revoked,g.converted,g.expires,i.revoked AS invite_revoked,i.expires AS invite_expires,u.isBlocked,u.role FROM sb_guest_accounts g JOIN sb_guest_invites i ON i.id=g.invite_id JOIN users u ON u.id=g.user_id WHERE g.user_id=?",[id]);const g=rows[0];return !g||Number(g.converted)===1||(!Number(g.revoked)&&!Number(g.invite_revoked)&&g.isBlocked!=="заблокирован"&&g.role==="user"&&Math.min(Number(g.expires),Number(g.invite_expires))>Math.floor(Date.now()/1000));};');
+  l=replace(l,'const calls = new Map(), busy = new Map(), lastStart = new Map();','// GITUS_PLATFORM_GUEST_CALLS_V1\n  const calls = new Map(), busy = new Map(), lastStart = new Map();\n  const guestAllowed=async(id)=>{const [rows]=await db.query("SELECT g.revoked,g.converted,g.expires,i.revoked AS invite_revoked,i.expires AS invite_expires,u.isBlocked,u.role FROM sb_guest_accounts g JOIN sb_guest_invites i ON i.id=g.invite_id LEFT JOIN users u ON u.id=g.user_id WHERE g.user_id=?",[id]);const g=rows[0];return !g||Number(g.converted)===1||(!Number(g.revoked)&&!Number(g.invite_revoked)&&g.isBlocked!=="заблокирован"&&g.role==="user"&&Math.min(Number(g.expires),Number(g.invite_expires))>Math.floor(Date.now()/1000));};');
   l=replace(l,'await checkMembership(c,id);','await checkMembership(c,id);\n    if(!await guestAllowed(id))throw fail(403,"Гостевая сессия завершена.");');
   l=replace(l,'if(!c.ready)continue;','if(!c.ready)continue;\n        for(const [id,state] of c.members)if(state!=="left"&&!await guestAllowed(id))await leave(c,id);\n        if(!calls.has(c.id))continue;');
  }
@@ -81,11 +84,11 @@ if(fs.existsSync(cp)){
   if(!pattern.test(c))throw Error('Unexpected cinema member stream authorization');
   c=c.replace(pattern,`if(p.scope==='cparty-stream'&&p.room===String(room.id)&&p.inv===digest(room.invite_token)&&/^\\d+$/.test(p.uid)){
     // GITUS_PLATFORM_GUEST_STREAM_V1: check temporary accounts and room permissions on every range.
-    const [rows]=await db.query('SELECT g.revoked,g.converted,g.expires,i.revoked AS invite_revoked,i.expires AS invite_expires,u.isBlocked FROM sb_guest_accounts g JOIN sb_guest_invites i ON i.id=g.invite_id JOIN users u ON u.id=g.user_id WHERE g.user_id=?',[p.uid]);
+    const [rows]=await db.query('SELECT g.revoked,g.converted,g.expires,i.revoked AS invite_revoked,i.expires AS invite_expires,u.isBlocked,u.role FROM sb_guest_accounts g JOIN sb_guest_invites i ON i.id=g.invite_id LEFT JOIN users u ON u.id=g.user_id WHERE g.user_id=?',[p.uid]);
     const g=rows[0];
     if(!g||Number(g.converted))return true;
-    if(Number(g.revoked)||Number(g.invite_revoked)||g.isBlocked==='заблокирован'||Math.min(Number(g.expires),Number(g.invite_expires))<=Math.floor(Date.now()/1000)||!Number((await settings(db,room.id)).allow_guests))return false;
-    const timer=setInterval(async()=>{try{const [a]=await db.query('SELECT g.revoked,g.converted,g.expires,i.revoked AS invite_revoked,i.expires AS invite_expires,u.isBlocked FROM sb_guest_accounts g JOIN sb_guest_invites i ON i.id=g.invite_id JOIN users u ON u.id=g.user_id WHERE g.user_id=?',[p.uid]);const v=a[0];if(!v||(!Number(v.converted)&&(Number(v.revoked)||Number(v.invite_revoked)||v.isBlocked==='заблокирован'||Math.min(Number(v.expires),Number(v.invite_expires))<=Math.floor(Date.now()/1000)||!Number((await settings(db,room.id)).allow_guests))))res.destroy();}catch{res.destroy();}},5000);timer.unref();res.once('close',()=>clearInterval(timer));return true;
+    if(Number(g.revoked)||Number(g.invite_revoked)||g.isBlocked==='заблокирован'||g.role!=='user'||Math.min(Number(g.expires),Number(g.invite_expires))<=Math.floor(Date.now()/1000)||!Number((await settings(db,room.id)).allow_guests))return false;
+    const timer=setInterval(async()=>{try{const [a]=await db.query('SELECT g.revoked,g.converted,g.expires,i.revoked AS invite_revoked,i.expires AS invite_expires,u.isBlocked,u.role FROM sb_guest_accounts g JOIN sb_guest_invites i ON i.id=g.invite_id LEFT JOIN users u ON u.id=g.user_id WHERE g.user_id=?',[p.uid]);const v=a[0];if(!v||(!Number(v.converted)&&(Number(v.revoked)||Number(v.invite_revoked)||v.isBlocked==='заблокирован'||v.role!=='user'||Math.min(Number(v.expires),Number(v.invite_expires))<=Math.floor(Date.now()/1000)||!Number((await settings(db,room.id)).allow_guests))))res.destroy();}catch{res.destroy();}},5000);timer.unref();res.once('close',()=>clearInterval(timer));return true;
    }`);
  }
  out.set(cp,c);
