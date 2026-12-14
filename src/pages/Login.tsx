@@ -11,7 +11,7 @@ import { useAuth } from "@/pages/AuthContext";
 import { motion } from "framer-motion";
 import PasswordRecovery from "@/components/PasswordRecovery";
 
-const ITBirdRules = () => (
+export const ITBirdRules = () => (
   <div className="space-y-4 text-sm max-h-64 overflow-y-auto pr-2 text-gray-700 dark:text-gray-200">
     <p>
       Перед использованием сервиса IT-BIRD внимательно ознакомьтесь с правилами ниже. Использование сервиса означает ваше полное согласие с этими правилами и обязательство их соблюдать.
