@@ -1,3 +1,4 @@
+// GITUS_GUEST_PROFILE_FIX_V2
 ﻿const express = require("express");
 const mysql = require("mysql2/promise"); // Используем промис-совместимую версию
 const bcrypt = require("bcrypt");
@@ -445,6 +446,7 @@ const db = mysql.createPool({
     charset: 'utf8mb4',
 });
 // GITUS_PLATFORM_GUESTS_V1
+const cleanProfileSkills=value=>typeof value==='string'?value.split(/[,;\n]+/).map(x=>x.trim()).filter(x=>x&&!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(x)).join(', '):'';
 const platformGuests=require("./platform-guests.cjs").createPlatformGuests({app,db,bcrypt,transporter,axios,wss});
 app.use(platformGuests.gate);
 platformGuests.routes();
@@ -1362,6 +1364,7 @@ app.get('/profile', verifyToken, async (req, res) => {
         }
 
         const profile = user[0];
+        profile.skills=cleanProfileSkills(profile.skills);
         const guestProfile=await platformGuests.profile(profile,req.user.id);
         if(guestProfile){res.set("Cache-Control","private, no-store");return res.json(guestProfile);}
         const forceRefresh = req.query.refresh === '1' || req.query.refresh === 'true';
@@ -1390,7 +1393,7 @@ app.get('/profile', verifyToken, async (req, res) => {
 });
 
 // Обновление профиля пользователя
-app.put('/profile/update', verifyToken, upload.single('avatar'), async (req, res) => {
+app.put('/profile/update', verifyToken, (req,res,next)=>req.user.scope==='platform-guest'?res.status(403).json({message:'Редактирование недоступно гостям'}):next(), upload.single('avatar'), async (req, res) => {
     const { id } = req.user;
     const { username, github_username, gitlab_username, skills, email, currentPassword, newPassword } = req.body;
     const userTag = normalizeUserTag(req.body.user_tag);
@@ -1455,7 +1458,7 @@ app.put('/profile/update', verifyToken, upload.single('avatar'), async (req, res
         if (github_username !== undefined) updateFields.push('github_username = ?'), values.push(github_username.trim() === '' ? null : github_username);
         if (gitlab_username !== undefined) updateFields.push('gitlab_username = ?'), values.push(gitlab_username.trim() === '' ? null : gitlab_username);
         if (req.body.user_tag !== undefined) updateFields.push('user_tag = ?'), values.push(userTag);
-        if (skills) updateFields.push('skills = ?'), values.push(skills);
+        if (skills !== undefined) updateFields.push('skills = ?'), values.push(cleanProfileSkills(skills));
         if (email) updateFields.push('email = ?'), values.push(email);
         if (avatar) updateFields.push('avatar = ?'), values.push(avatar);
         if (newPassword) {
@@ -1478,7 +1481,7 @@ app.put('/profile/update', verifyToken, upload.single('avatar'), async (req, res
 });
 
 // Удаление аватара пользователя
-app.delete('/profile/avatar', verifyToken, async (req, res) => {
+app.delete('/profile/avatar', verifyToken, (req,res,next)=>req.user.scope==='platform-guest'?res.status(403).json({message:'Редактирование недоступно гостям'}):next(), async (req, res) => {
     const { id } = req.user;
 
     try {
@@ -1542,6 +1545,7 @@ app.get('/users/:username', verifyToken, async (req, res) => {
         }
 
         const profile = user[0];
+        profile.skills=cleanProfileSkills(profile.skills);
         const guestProfile=await platformGuests.profile(profile,req.user.id);
         if(guestProfile){res.set("Cache-Control","private, no-store");return res.json(guestProfile);}
         const forceRefresh = req.query.refresh === '1' || req.query.refresh === 'true';
