@@ -147,10 +147,10 @@ function createPlatformGuests({app,db,bcrypt,transporter,axios,wss}){
   return {user:{...user,guest:true,guest_github_username:g.github_name,github_username:null,gitlab_username:null},repositories:repos,githubRepositories:repos,gitlabRepositories:[],guest:self?{expiresAt:Number(g.expires),limits}:undefined};
  }
  function routes(){
-  app.get('/guest/invite/:token',wrap(async(req,res)=>{
+  app.post('/guest/invite/check',wrap(async(req,res)=>{
    await rate('ip:'+req.ip,'invite-check',60,40);
-   if(!key(req.params.token))fail(404,'Приглашение недействительно.');
-   const [[i]]=await db.query('SELECT label,expires,session_seconds,max_uses,used,revoked FROM sb_guest_invites WHERE token_hash=?',[hash(req.params.token)]);
+   if(!key(req.body?.token))fail(404,'Приглашение недействительно.');
+   const [[i]]=await db.query('SELECT label,expires,session_seconds,max_uses,used,revoked FROM sb_guest_invites WHERE token_hash=?',[hash(req.body?.token)]);
    if(!i||Number(i.revoked)||Number(i.expires)<=now()||Number(i.used)>=Number(i.max_uses))fail(404,'Приглашение истекло, отозвано или исчерпано.');
    res.json({label:i.label,expiresAt:Number(i.expires),sessionSeconds:Number(i.session_seconds)});
   }));
@@ -222,8 +222,8 @@ function createPlatformGuests({app,db,bcrypt,transporter,axios,wss}){
   app.get('/admin/desktop/guest-invites',wrap(async(req,res)=>{
    await admin(req);
    const [invites]=await db.query('SELECT id,label,expires,session_seconds,max_uses,used,revoked,created FROM sb_guest_invites ORDER BY created DESC LIMIT 300');
-   const [guests]=await db.query('SELECT g.user_id,g.nickname,g.github_name,g.invite_id,g.expires,g.revoked,g.converted,i.revoked AS invite_revoked,i.expires AS invite_expires,u.isBlocked FROM sb_guest_accounts g JOIN sb_guest_invites i ON i.id=g.invite_id JOIN users u ON u.id=g.user_id ORDER BY g.created DESC LIMIT 500');
-   res.json({invites,guests:guests.map(g=>({...g,active:current({...g,role:'user'})}))});
+   const [guests]=await db.query('SELECT g.user_id,g.nickname,g.github_name,g.invite_id,g.expires,g.revoked,g.converted,u.role,i.revoked AS invite_revoked,i.expires AS invite_expires,u.isBlocked FROM sb_guest_accounts g JOIN sb_guest_invites i ON i.id=g.invite_id JOIN users u ON u.id=g.user_id ORDER BY g.created DESC LIMIT 500');
+   res.json({invites,guests:guests.map(g=>({...g,active:current(g)}))});
   }));
   app.post('/admin/desktop/guest-invites',wrap(async(req,res)=>{
    const creator=await admin(req),label=nick(req.body?.label),hours=Number(req.body?.hours),sessionHours=Number(req.body?.sessionHours),maxUses=Number(req.body?.maxUses);
@@ -245,6 +245,7 @@ function createPlatformGuests({app,db,bcrypt,transporter,axios,wss}){
  }
  function disconnect(uid){for(const ws of wss?.clients||[])if(Number(ws.userId)===Number(uid)&&ws.platformGuest)try{ws.close(4003,'Guest access ended');}catch{}}
  let cleaning=false;
+ void ensure().catch(e=>console.error('Guest schema:',e.message));
  const timer=setInterval(async()=>{
   if(cleaning)return;cleaning=true;
   try{
