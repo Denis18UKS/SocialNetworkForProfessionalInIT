@@ -21,6 +21,7 @@ on:
       - "admin-desktop/**"
       - "backend/server.js"
       - "deploy/*gitus-chat*"
+      - "deploy/apply-gitus-cparty-sound.mjs"
       - "deploy/install-chat-emoji-assets.sh"
       - ".github/workflows/gitus-chat-reply.yml"
   workflow_dispatch:
@@ -59,6 +60,7 @@ jobs:
           node deploy/apply-gitus-chat-actions-ui.mjs
           node deploy/apply-gitus-chat-dialog-host.mjs
           node deploy/apply-gitus-social-dialogs.mjs
+          node deploy/apply-gitus-cparty-sound.mjs
           for f in admin-desktop/renderer/*.js; do node --check "$f"; done
           git diff --exit-code
       - name: Generate web administration panel

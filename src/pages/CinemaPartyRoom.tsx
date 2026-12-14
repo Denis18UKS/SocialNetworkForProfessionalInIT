@@ -35,7 +35,7 @@ const readSavedVolume = () => {
     const raw = localStorage.getItem(CPARTY_VOLUME_KEY);
     if (raw === null || raw.trim() === "") return 1;
     const value = Number(raw);
-    return Number.isFinite(value) ? Math.min(1, Math.max(0, value)) : 1;
+    return Number.isFinite(value) && value > 0.001 ? Math.min(1, value) : 1;
   } catch {
     return 1;
   }
@@ -65,11 +65,16 @@ const CinemaPartyRoom = () => {
   const [qrUrl, setQrUrl] = useState("");
   const [ownerAudioMuted, setOwnerAudioMuted] = useState(false);
   const [playerVolume, setPlayerVolume] = useState(initialVolumeRef.current);
+  // GITUS_CPARTY_SOUND_V3: actual video audio is primary; separate Android audio only by user choice.
+  const volumeRef = useRef(initialVolumeRef.current);
+  const [separateAudio, setSeparateAudio] = useState(false);
+  const [playBlocked, setPlayBlocked] = useState(false);
+  const [mediaAudioError, setMediaAudioError] = useState(false);
 
   const invite = room?.invite_token || inviteFromUrl;
   const roomUrl = useMemo(() => `${window.location.origin}/c-party/room/${roomId}${invite ? `?invite=${encodeURIComponent(invite)}` : ""}`, [roomId, invite]);
   const streamUrl = useMemo(() => `${api}/cinema/stream/${roomId}${invite ? `?invite=${encodeURIComponent(invite)}` : ""}`, [roomId, invite]);
-  const useDedicatedOwnerAudio = Boolean(room?.is_owner && nativeAndroidRef.current);
+  const useDedicatedOwnerAudio = Boolean(room?.is_owner && nativeAndroidRef.current && separateAudio);
 
   const loadRoom = async () => {
     const response = await fetch(`${api}/cinema/rooms/${roomId}${inviteFromUrl ? `?invite=${encodeURIComponent(inviteFromUrl)}` : ""}`, { headers });
@@ -107,7 +112,7 @@ const CinemaPartyRoom = () => {
         const target = Math.max(0, Number(latest.effective_position || 0));
         applyingRemoteRef.current = true;
         if (Math.abs(video.currentTime - target) > 1.25) video.currentTime = target;
-        if (latest.playback_state === "playing" && video.paused) await video.play().catch(() => undefined);
+        if (latest.playback_state === "playing" && video.paused) await video.play().then(() => setPlayBlocked(false)).catch(() => setPlayBlocked(true));
         if (latest.playback_state === "paused" && !video.paused) video.pause();
         window.setTimeout(() => { applyingRemoteRef.current = false; }, 80);
       } catch {}
@@ -118,7 +123,7 @@ const CinemaPartyRoom = () => {
   }, [room?.is_owner, roomId, invite]);
 
   const persistVolume = (value: number) => {
-    try { localStorage.setItem(CPARTY_VOLUME_KEY, String(value)); } catch {}
+    if (value > 0.001) { try { localStorage.setItem(CPARTY_VOLUME_KEY, String(value)); } catch {} }
   };
 
   const applyVolumeToMedia = (value: number) => {
@@ -127,11 +132,12 @@ const CinemaPartyRoom = () => {
     const audio = ownerAudioRef.current;
 
     if (video) {
+      video.defaultMuted = false;
       video.volume = normalized;
       // SOCIALBIRD_CPARTY_OWNER_AUDIO_V2: dedicated-audio-channel
       // Desktop uses the VIDEO audio directly. Only native Android owner uses the hidden AUDIO fallback.
       video.muted = useDedicatedOwnerAudio || normalized <= 0.001;
-      video.defaultMuted = useDedicatedOwnerAudio;
+
     }
 
     if (audio) {
@@ -143,10 +149,11 @@ const CinemaPartyRoom = () => {
   // SOCIALBIRD_CPARTY_VOLUME_V2: direct-media-volume
   useEffect(() => {
     const normalized = Math.min(1, Math.max(0, playerVolume));
+    volumeRef.current = normalized;
     persistVolume(normalized);
     if (normalized > 0.001) lastAudibleVolumeRef.current = normalized;
     applyVolumeToMedia(normalized);
-  }, [playerVolume, useDedicatedOwnerAudio]);
+  }, [playerVolume, useDedicatedOwnerAudio, room?.id, streamUrl]);
 
   const syncOwnerAudio = () => {
     if (!useDedicatedOwnerAudio) return null;
@@ -263,10 +270,12 @@ const CinemaPartyRoom = () => {
   };
 
   const handleVideoPlay = () => {
+    setPlayBlocked(false);
     const video = videoRef.current;
     if (video && !useDedicatedOwnerAudio) {
-      video.volume = playerVolume;
-      video.muted = playerVolume <= 0.001;
+      video.defaultMuted = false;
+      video.volume = volumeRef.current;
+      video.muted = volumeRef.current <= 0.001;
     }
     if (useDedicatedOwnerAudio && playerVolume > 0.001) {
       void enableOwnerAudio();
@@ -294,7 +303,8 @@ const CinemaPartyRoom = () => {
     const video = videoRef.current;
     if (!video) return;
     const normalized = video.muted ? 0 : Math.min(1, Math.max(0, video.volume));
-    if (Math.abs(normalized - playerVolume) < 0.005) return;
+    if (video.readyState < 1 || Math.abs(normalized - volumeRef.current) < 0.005) return;
+    volumeRef.current = normalized;
     if (normalized > 0.001) lastAudibleVolumeRef.current = normalized;
     setPlayerVolume(normalized);
     persistVolume(normalized);
@@ -303,6 +313,7 @@ const CinemaPartyRoom = () => {
   const changeVolume = (value: number) => {
     const normalized = Math.min(1, Math.max(0, value));
     if (normalized > 0.001) lastAudibleVolumeRef.current = normalized;
+    volumeRef.current = normalized;
     // Apply immediately so PC volume changes while the thumb is moving, without waiting for React render.
     applyVolumeToMedia(normalized);
     setPlayerVolume(normalized);
@@ -311,6 +322,24 @@ const CinemaPartyRoom = () => {
     if (useDedicatedOwnerAudio && normalized > 0.001 && videoRef.current && !videoRef.current.paused) {
       const audio = syncOwnerAudio();
       if (audio) void audio.play().then(() => setOwnerAudioMuted(false)).catch(() => setOwnerAudioMuted(true));
+    }
+  };
+
+  const restoreFilmAudio = async () => {
+    const video = videoRef.current;
+    if (!video) return;
+    const value = volumeRef.current > 0.001 ? volumeRef.current : lastAudibleVolumeRef.current || 1;
+    changeVolume(value);
+    if (useDedicatedOwnerAudio) {
+      await enableOwnerAudio();
+      return;
+    }
+    video.defaultMuted = false;
+    video.muted = false;
+    video.volume = value;
+    if (room?.is_owner || room?.playback_state === "playing") {
+      try { await video.play(); setPlayBlocked(false); }
+      catch { setPlayBlocked(true); }
     }
   };
 
@@ -396,9 +425,15 @@ const CinemaPartyRoom = () => {
                 onPlay={handleVideoPlay}
                 onPause={handleVideoPause}
                 onSeeked={handleVideoSeeked}
+                onLoadedMetadata={() => { applyVolumeToMedia(volumeRef.current); setMediaAudioError(false); }}
+                onCanPlay={() => applyVolumeToMedia(volumeRef.current)}
+                onError={() => setMediaAudioError(true)}
                 onVolumeChange={handleNativeVideoVolume}
               />
               {useDedicatedOwnerAudio && <audio ref={ownerAudioRef} src={streamUrl} preload="auto" className="hidden" />}
+              {(playBlocked || mediaAudioError) && (
+                <button type="button" onClick={() => void restoreFilmAudio()} className="absolute left-3 top-12 rounded-lg bg-black/80 px-3 py-2 text-sm text-white">Запустить видео со звуком</button>
+              )}
               {useDedicatedOwnerAudio && ownerAudioMuted && playerVolume > 0.001 && (
                 <button
                   type="button"
@@ -418,6 +453,8 @@ const CinemaPartyRoom = () => {
                 {room.is_owner ? <><Play className="h-3.5 w-3.5 shrink-0" /><span>Play / Pause / перемотка синхронизируются у всех участников</span></> : <><Users className="h-3.5 w-3.5 shrink-0" /><span>Позиция автоматически синхронизируется с создателем</span></>}
               </div>
 
+              <button type="button" onClick={() => void restoreFilmAudio()} className="rounded-lg bg-white/10 px-3 py-2 text-white">Восстановить звук</button>
+              {room.is_owner && nativeAndroidRef.current && <button type="button" onClick={() => { ownerAudioRef.current?.pause(); setSeparateAudio(v => !v); }} className="rounded-lg bg-white/10 px-3 py-2 text-white">{separateAudio ? "Обычный звук" : "Резервный звук"}</button>}
               <div className="flex min-w-[250px] items-center gap-2 rounded-lg bg-white/10 px-3 py-2 text-white" title={`Громкость ${Math.round(playerVolume * 100)}%`}>
                 <button type="button" onClick={toggleMute} className="rounded p-1 hover:bg-white/10" aria-label={playerVolume > 0.001 ? "Выключить звук" : "Включить звук"}>
                   {playerVolume > 0.001 ? <Volume2 className="h-4 w-4" /> : <VolumeX className="h-4 w-4" />}
