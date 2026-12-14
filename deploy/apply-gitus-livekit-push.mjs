@@ -54,7 +54,7 @@ if(!p.includes(marker)){
     if(!isAuthenticated)return;
     const runAction=async()=>{
       const u=new URL(window.location.href),action=u.searchParams.get('sb_call_action'),id=u.searchParams.get('sb_call_id');
-      if(!action||!id||!['answer','open','decline'].includes(action))return;
+      if(!action||!id||!['answer','open','decline'].includes(action)||sessionRef.current)return;
       u.searchParams.delete('sb_call_action');u.searchParams.delete('sb_call_id');window.history.replaceState(window.history.state,'',u.toString());
       try{
         const data=await request<Inbox>('/livekit/inbox');
@@ -74,9 +74,9 @@ if(!p.includes(marker)){
 out.set(provider,p);
 let a=read(app);
 if(!a.includes('import LiveKitPushRegistration')){
- const anchor="import NativeAppBridge from './components/NativeAppBridge';";
- a=one(a,anchor,anchor+'\nimport LiveKitPushRegistration from "./components/LiveKitPushRegistration";');
- a=one(a,'<NativeAppBridge />','<NativeAppBridge />\n      <LiveKitPushRegistration />');
+ const anchor="import PushCallRegistration from './components/PushCallRegistration';";
+ a=one(a,anchor,'import LiveKitPushRegistration from "./components/LiveKitPushRegistration";');
+ a=one(a,'<PushCallRegistration />','<LiveKitPushRegistration />');
 }
 out.set(app,a);
 let w=read(sw);
@@ -91,7 +91,7 @@ if(!w.includes(marker)){
       if(data.type==='sb-livekit-end'){for(const n of await self.registration.getNotifications({tag}))n.close();return;}
       if(Number(data.expiresAt)<=Date.now())return;
       const windows=await self.clients.matchAll({type:'window',includeUncontrolled:true});
-      if(windows.some(c=>c.visibilityState==='visible'&&c.focused))return; // Inbox already renders the foreground call.
+      if(windows.some(c=>c.visibilityState==='visible'&&c.focused))return; // Inbox renders the foreground call.
       await self.registration.showNotification(data.title||'Входящий звонок SocialBird',{body:data.body||'',tag,icon:'/favicon.ico',badge:'/favicon.ico',requireInteraction:true,renotify:false,data:{type:'sb-livekit',callId:id,expiresAt:data.expiresAt,declineTicket:data.declineTicket},actions:[{action:'answer',title:'Ответить'},{action:'decline',title:'Отклонить'}]});
     })());return;
   }
