@@ -73,6 +73,9 @@ jobs:
           FIREBASE_SENDER_ID: ${{ vars.SOCIALBIRD_FIREBASE_SENDER_ID }}
         run: |
           test -n "$FIREBASE_PROJECT_ID" || { echo "Missing repository variable SOCIALBIRD_FIREBASE_PROJECT_ID"; exit 2; }
+          test "$FIREBASE_PROJECT_ID" = "socialbird-7d5c2" || { echo "Set SOCIALBIRD_FIREBASE_PROJECT_ID to socialbird-7d5c2 before building"; exit 2; }
+          test "$FIREBASE_APP_ID" = "1:7713694552:android:a13bd62df9b384c529fb2d" || { echo "Update SOCIALBIRD_FIREBASE_APP_ID"; exit 2; }
+          test "$FIREBASE_SENDER_ID" = "7713694552" || { echo "Update SOCIALBIRD_FIREBASE_SENDER_ID"; exit 2; }
           test -n "$FIREBASE_APP_ID" || { echo "Missing repository variable SOCIALBIRD_FIREBASE_APP_ID"; exit 2; }
           test -n "$FIREBASE_API_KEY" || { echo "Missing repository variable SOCIALBIRD_FIREBASE_API_KEY"; exit 2; }
           test -n "$FIREBASE_SENDER_ID" || { echo "Missing repository variable SOCIALBIRD_FIREBASE_SENDER_ID"; exit 2; }
