@@ -121,10 +121,35 @@ jobs:
           path: ~/.android/debug.keystore
           key: socialbird-android-sideload-key-v1
 
+      - name: Restore existing signing key from optional repository secret
+        env:
+          EXISTING_KEYSTORE_B64: ${{ secrets.SOCIALBIRD_ANDROID_KEYSTORE_B64 }}
+        run: |
+          if [ ! -f ~/.android/debug.keystore ] && [ -n "$EXISTING_KEYSTORE_B64" ]; then
+            umask 077
+            mkdir -p ~/.android
+            printf '%s' "$EXISTING_KEYSTORE_B64" | base64 --decode > ~/.android/debug.keystore
+          fi
+
       - name: Check whether an in-place update can be signed
         id: signing
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           if [ -f ~/.android/debug.keystore ] && keytool -list -keystore ~/.android/debug.keystore -storepass android -alias androiddebugkey >/dev/null; then
+            # Verify against the currently distributed APK rather than assuming
+            # that a key with the expected alias is the original signing key.
+            mkdir -p "$RUNNER_TEMP/socialbird-stable"
+            gh release download android-latest --pattern SocialBIRD-Android.apk --pattern SocialBIRD-Android-version.json --dir "$RUNNER_TEMP/socialbird-stable"
+            apksigner="$ANDROID_SDK_ROOT/build-tools/35.0.0/apksigner"
+            expected=$("$apksigner" verify --print-certs "$RUNNER_TEMP/socialbird-stable/SocialBIRD-Android.apk" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p')
+            actual=$(keytool -exportcert -keystore ~/.android/debug.keystore -storepass android -alias androiddebugkey | sha256sum | cut -d' ' -f1)
+            test -n "$expected" && test "$expected" = "$actual" || { echo "::error::Existing signing key does not match the distributed APK"; exit 3; }
+            stable_version=$(node -p 'Number(require(process.argv[1]).versionCode)' "$RUNNER_TEMP/socialbird-stable/SocialBIRD-Android-version.json")
+            [[ "$stable_version" =~ ^[0-9]+$ ]] && (( stable_version > 0 && stable_version < 2100000000 )) || exit 3
+            next_version=$((stable_version + GITHUB_RUN_NUMBER + 1))
+            (( next_version < 2100000000 )) || exit 3
+            echo "SOCIALBIRD_NEXT_VERSION_CODE=$next_version" >> "$GITHUB_ENV"
             echo "stable=true" >> "$GITHUB_OUTPUT"
           else
             echo "stable=false" >> "$GITHUB_OUTPUT"
@@ -132,8 +157,8 @@ jobs:
           fi
       - name: Compile Android and build only with existing signing key
         env:
-          SOCIALBIRD_VERSION_CODE: ${{ github.run_number }}
-          SOCIALBIRD_VERSION_NAME: 1.2.${{ github.run_number }}
+          SOCIALBIRD_VERSION_CODE: ${{ env.SOCIALBIRD_NEXT_VERSION_CODE || github.run_number }}
+          SOCIALBIRD_VERSION_NAME: 1.2.${{ env.SOCIALBIRD_NEXT_VERSION_CODE || github.run_number }}
           SOCIALBIRD_FIREBASE_PROJECT_ID: ${{ vars.SOCIALBIRD_FIREBASE_PROJECT_ID }}
           SOCIALBIRD_FIREBASE_APP_ID: ${{ vars.SOCIALBIRD_FIREBASE_APP_ID }}
           SOCIALBIRD_FIREBASE_API_KEY: ${{ vars.SOCIALBIRD_FIREBASE_API_KEY }}
