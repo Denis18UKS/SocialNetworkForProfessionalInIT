@@ -40,6 +40,17 @@ public final class LiveKitNotificationActionReceiver extends BroadcastReceiver {
                 && !"admin-desktop".equals(payload.optString("scope"));
         } catch (Exception ignored) { return false; }
     }
+    static void dismissAll(Context c) {
+        NotificationManager m = c.getSystemService(NotificationManager.class);
+        if (m == null) return;
+        for (android.service.notification.StatusBarNotification n : m.getActiveNotifications()) {
+            if (n.getTag() != null && n.getTag().startsWith("livekit-")) {
+                cancel(c, n.getTag().substring("livekit-".length()));
+            } else if (n.getId() == 4102) {
+                m.cancel(n.getTag(), n.getId());
+            }
+        }
+    }
     static void cancel(Context c, String id) {
         if (!validId(id)) return;
         NotificationManager m = c.getSystemService(NotificationManager.class);
