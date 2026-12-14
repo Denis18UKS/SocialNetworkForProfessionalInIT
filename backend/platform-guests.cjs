@@ -13,6 +13,8 @@ const nick=v=>typeof v==='string'?v.normalize('NFKC').trim():'';
 const proxyShared=req=>['127.0.0.1','::1','::ffff:127.0.0.1'].includes(String(req.ip||''));
 const githubName=v=>typeof v==='string'?v.trim():'';
 const publicGithub=v=>/^[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,37}[a-zA-Z0-9])?$/.test(v)&&!v.includes('--');
+const guestTag=n=>'guest'+n.toLowerCase();
+const validNick=n=>/^[a-zA-Z0-9_]{2,27}$/.test(n);
 const limits={requestPerMinute:180,messagesPerMinute:20,messagesPerDay:150,friendsPerDay:5,forumPerDay:5,callsPerHour:5,uploadBytes:5*1024*1024,uploadDailyBytes:20*1024*1024};
 const READ=/^\/(?:profile(?:\/repositories)?|users(?:\/[^/]+)?|friends|friend-requests|chats(?:\/\d+)?|messages\/\d+|group-chats(?:\/\d+\/(?:members|messages))?|blacklist(?:\/\d+\/status)?|relationship\/[^/]+|privacy\/check\/[^/]+|chat-folders|forums(?:\/\d+(?:\/answers)?)?|answers\/\d+\/comments|posts|news|hackathons|notification-sounds|livekit\/(?:status|inbox)|cinema\/(?:library(?:\/\d+)?|people\/\d+|rooms(?:\/\d+(?:\/messages)?)?)|github\/repos\/[^/]+(?:\/[^/]+(?:\/(?:branches|commits|contents(?:\/.*)?|download))?)?|repositories\/[^/]+|guest\/me)\/?$/i;
 function createPlatformGuests({app,db,bcrypt,transporter,axios,wss}){
@@ -81,7 +83,8 @@ function createPlatformGuests({app,db,bcrypt,transporter,axios,wss}){
    req.platformGuest=g;
    const path=req.path.replace(/\/+$/,'')||'/', method=req.method,uid=Number(p.id);
    await rate(uid,'api',60,limits.requestPerMinute);
-   if((method==='GET'&&path==='/guest/me')||(method==='POST'&&['/guest/leave','/guest/upgrade/start','/guest/upgrade/confirm'].includes(path)))return next();
+   if((method==='GET'&&path==='/guest/me')||(method==='POST'&&['/guest/leave','/guest/upgrade/start','/guest/upgrade/confirm','/guest/repair'].includes(path)))return next();
+   if(await repairNeeded(g))fail(409,'Исправьте конфликт гостевого имени в настройках сессии.');
    if(method==='GET'||method==='HEAD'){
     if(!READ.test(path))fail(403,'Этот раздел недоступен гостям.');
     await checkRoom(req,uid,path);
@@ -121,6 +124,29 @@ function createPlatformGuests({app,db,bcrypt,transporter,axios,wss}){
    fail(403,'Действие недоступно для гостевой сессии.');
   }catch(e){if(!e.status)console.error('Guest guard:',e.message);res.set('Cache-Control','no-store');res.status(e.status||503).json({message:e.status?e.message:'Не удалось проверить гостевой доступ.'});}
  }
+ // Serialize guest identity claims across invitations and existing guest repairs.
+ async function identityLock(conn,fn){
+  const [[r]]=await conn.query("SELECT GET_LOCK('sb_guest_identity_v2',10) AS acquired");
+  if(Number(r.acquired)!==1)fail(503,'Повторите попытку.');
+  try{return await fn();}finally{await conn.query("SELECT RELEASE_LOCK('sb_guest_identity_v2')");}
+ }
+ async function conflicts(conn,n,gh,uid=0){
+  const [names]=await conn.query("SELECT u.id FROM users u LEFT JOIN sb_guest_accounts g ON g.user_id=u.id AND g.converted=0 WHERE u.id<>? AND (LOWER(u.username) IN (LOWER(?),LOWER(?)) OR LOWER(u.user_tag) IN (LOWER(?),LOWER(?)) OR LOWER(g.nickname)=LOWER(?)) LIMIT 1",[uid,n,n+' (гость)',n,guestTag(n),n]);
+  if(names.length)return 'Никнейм уже занят. Выберите другой.';
+  if(gh){
+   const [git]=await conn.query("SELECT u.id FROM users u LEFT JOIN sb_guest_accounts g ON g.user_id=u.id AND g.converted=0 WHERE u.id<>? AND (LOWER(u.github_username)=LOWER(?) OR LOWER(g.github_name)=LOWER(?)) LIMIT 1",[uid,gh,gh]);
+   if(git.length)return 'Этот GitHub username уже используется.';
+  }
+  return null;
+ }
+ async function verifyGithub(gh){
+  if(!gh)return;
+  try{const {data}=await axios.get('https://api.github.com/users/'+encodeURIComponent(gh),{headers:{Accept:'application/vnd.github+json','User-Agent':'SocialBird-Guest'},timeout:8000});if(!data?.login||data.login.toLowerCase()!==gh.toLowerCase()||data.type!=='User')fail(400,'GitHub аккаунт не найден.');}
+  catch(e){if(e.status)throw e;if(e.response?.status===404)fail(400,'GitHub аккаунт не найден.');fail(503,'Не удалось проверить GitHub. Попробуйте позже или оставьте поле пустым.');}
+ }
+ async function repairNeeded(g){
+  return !validNick(g.nickname)||!!await conflicts(db,g.nickname,g.github_name,g.user_id);
+ }
  async function publicRepos(g,refresh){
   if(!g.github_name)return [];
   let old=[];try{old=JSON.parse(g.repo_json||'[]');if(!Array.isArray(old))old=[];}catch{}
@@ -143,9 +169,10 @@ function createPlatformGuests({app,db,bcrypt,transporter,axios,wss}){
   const g=await guestRecord(profile.id,db,true);if(!g||Number(g.converted))return null;
   if(!current(g)&&Number(viewer)!==Number(profile.id))fail(404,'Гостевой профиль недоступен.');
   const self=Number(viewer)===Number(profile.id);
-  const repos=await publicRepos(g,self);
+  const needsRepair=await repairNeeded(g);
+  const repos=needsRepair?[]:await publicRepos(g,self);
   const {email,...user}=profile;
-  return {user:{...user,guest:true,guest_github_username:g.github_name,github_username:null,gitlab_username:null},repositories:repos,githubRepositories:repos,gitlabRepositories:[],guest:self?{expiresAt:Number(g.expires),limits}:undefined};
+  return {user:{...user,username:needsRepair?'Гость (требуется смена ника)':g.nickname+' (гость)',user_tag:needsRepair?null:guestTag(g.nickname),avatar:null,guest:true,guest_github_username:needsRepair?null:g.github_name,github_username:null,gitlab_username:null},repositories:repos,githubRepositories:repos,gitlabRepositories:[],guest:self?{expiresAt:Number(g.expires),limits}:undefined};
  }
  function routes(){
   app.post('/guest/invite/check',wrap(async(req,res)=>{
@@ -159,30 +186,51 @@ function createPlatformGuests({app,db,bcrypt,transporter,axios,wss}){
    if(req.body?.acceptRules!==true)fail(400,'Подтвердите правила использования платформы.');
    await rate('ip:'+req.ip,'activate',3600,proxyShared(req)?300:12);await rate('all','activate',60,30);
    const token=req.body?.token,n=nick(req.body?.nickname),gh=githubName(req.body?.github);
-   if(!key(token)||n.length<2||n.length>32||!/^[\p{L}\p{N}_. -]+$/u.test(n)||gh&&!publicGithub(gh))fail(400,'Ник: 2–32 символа. GitHub username необязателен.');
+   if(!key(token)||!validNick(n)||gh&&!publicGithub(gh))fail(400,'Ник: 2–32 символа. GitHub username необязателен.');
    const [[candidate]]=await db.query('SELECT id FROM sb_guest_invites WHERE token_hash=? AND revoked=0 AND expires>? AND used<max_uses',[hash(token),now()]);
    if(!candidate)fail(404,'Приглашение недействительно.');
    await rate('invite:'+candidate.id,'activate',60,30);
-   const sid=random(),suffix=crypto.randomBytes(5).toString('hex'),username=n+' (гость) '+suffix.slice(0,6),email='g-'+suffix+'@guest.invalid';
+   const conflict=await conflicts(db,n,gh);if(conflict)fail(409,conflict);await verifyGithub(gh);
+   const sid=random(),suffix=crypto.randomBytes(16).toString('hex'),username=n+' (гость)',email='g-'+suffix+'@guest.invalid';
    const password=await bcrypt.hash(random(),10);
    const conn=await db.getConnection();let uid,expires;
-   try{
+   try{await identityLock(conn,async()=>{
     await conn.beginTransaction();
+    const conflict=await conflicts(conn,n,gh);if(conflict)fail(409,conflict);
     const [[i]]=await conn.query('SELECT * FROM sb_guest_invites WHERE id=? FOR UPDATE',[candidate.id]);
     if(!i||Number(i.revoked)||Number(i.expires)<=now()||Number(i.used)>=Number(i.max_uses))fail(404,'Приглашение недействительно.');
     expires=Math.min(Number(i.expires),now()+Number(i.session_seconds));
-    const [u]=await conn.query("INSERT INTO users(username,email,password,role,github_username,gitlab_username,user_tag,avatar) VALUES(?,?,?,'user',NULL,NULL,?, '/uploads/avatar-default.png')",[username,email,password,'guest_'+suffix]);
+    const [u]=await conn.query("INSERT INTO users(username,email,password,role,github_username,gitlab_username,user_tag,avatar) VALUES(?,?,?,'user',NULL,NULL,?, '/uploads/avatar-default.png')",[username,email,password,guestTag(n)]);
     uid=Number(u.insertId);
     await conn.query('INSERT INTO sb_guest_accounts(user_id,invite_id,sid_hash,nickname,github_name,expires,created) VALUES(?,?,?,?,?,?,?)',[uid,i.id,hash(sid),n,gh||null,expires,now()]);
     await conn.query('UPDATE sb_guest_invites SET used=used+1 WHERE id=?',[i.id]);
     await conn.commit();
-   }catch(e){await conn.rollback();throw e;}finally{conn.release();}
+   });}catch(e){await conn.rollback();throw e;}finally{conn.release();}
    const jwtToken=jwt.sign({id:uid,username,role:'guest',scope:'platform-guest',sid,exp:expires},process.env.JWT_SECRET,{algorithm:'HS256'});
    res.status(201).json({token:jwtToken,user:{id:uid,username,role:'guest'},expiresAt:expires});
   }));
   app.get('/guest/me',wrap(async(req,res)=>{
    const p=decode(req),g=await active(p);if(!g)fail(401,'Сессия истекла.');
-   res.json({nickname:g.nickname,github:g.github_name,expiresAt:Number(g.expires),limits});
+   res.json({nickname:g.nickname,github:g.github_name,expiresAt:Number(g.expires),limits,needsRepair:await repairNeeded(g)});
+  }));
+  app.post('/guest/repair',wrap(async(req,res)=>{
+   const p=decode(req),g=await active(p);if(!g)fail(401,'Сессия истекла.');
+   await rate(g.user_id,'identity-repair',3600,10);
+   const n=nick(req.body?.nickname),gh=githubName(req.body?.github);
+   if(!validNick(n)||gh&&!publicGithub(gh))fail(400,'Ник: 2–27 символов, латиница, цифры и _.');
+   const conflict=await conflicts(db,n,gh,g.user_id);if(conflict)fail(409,conflict);await verifyGithub(gh);
+   const conn=await db.getConnection();
+   try{await identityLock(conn,async()=>{
+    await conn.beginTransaction();
+    const row=await guestRecord(g.user_id,conn);if(!current(row)||row.sid_hash!==hash(p.sid))fail(401,'Сессия истекла.');
+    const conflict=await conflicts(conn,n,gh,g.user_id);if(conflict)fail(409,conflict);
+    await conn.query('UPDATE users SET username=?,user_tag=?,avatar=NULL WHERE id=?',[n+' (гость)',guestTag(n),g.user_id]);
+    await conn.query('UPDATE sb_guest_accounts SET nickname=?,github_name=?,repo_json=NULL,repo_checked=0 WHERE user_id=?',[n,gh||null,g.user_id]);
+    await conn.commit();
+   });}catch(e){await conn.rollback();throw e;}finally{conn.release();}
+   disconnect(g.user_id);
+   const token=jwt.sign({id:g.user_id,username:n+' (гость)',role:'guest',scope:'platform-guest',sid:p.sid,exp:p.exp},process.env.JWT_SECRET,{algorithm:'HS256'});
+   res.json({ok:true,token});
   }));
   app.post('/guest/leave',wrap(async(req,res)=>{
    const p=decode(req),g=await active(p);if(!g)fail(401,'Сессия истекла.');
@@ -248,7 +296,17 @@ function createPlatformGuests({app,db,bcrypt,transporter,axios,wss}){
  }
  function disconnect(uid){for(const ws of wss?.clients||[])if(Number(ws.userId)===Number(uid)&&ws.platformGuest)try{ws.close(4003,'Guest access ended');}catch{}}
  let cleaning=false;
- void ensure().catch(e=>console.error('Guest schema:',e.message));
+ void ensure().then(async()=>{
+  const [rows]=await db.query('SELECT user_id,nickname,github_name FROM sb_guest_accounts WHERE converted=0');
+  for(const g of rows){
+   if(await repairNeeded(g))continue;
+   const conn=await db.getConnection();
+   try{await identityLock(conn,async()=>{
+    if(await conflicts(conn,g.nickname,g.github_name,g.user_id))return;
+    await conn.query("UPDATE users SET username=?,user_tag=?,avatar=NULL WHERE id=? AND EXISTS (SELECT 1 FROM sb_guest_accounts WHERE user_id=? AND converted=0)",[g.nickname+' (гость)',guestTag(g.nickname),g.user_id,g.user_id]);
+   });}finally{conn.release();}
+  }
+ }).catch(e=>console.error('Guest identity migration:',e.message));
  const timer=setInterval(async()=>{
   if(cleaning)return;cleaning=true;
   try{
