@@ -70,6 +70,10 @@
       adminToken=data.token;expires=Date.now()+Number(data.expiresInSeconds||1800)*1000;loginToken='';
       return {admin:data.admin,expiresInSeconds:data.expiresInSeconds};
     },
+    getGuestInvites:()=>admin('/admin/desktop/guest-invites'),
+    createGuestInvite:p=>admin('/admin/desktop/guest-invites','POST',{label:p.label,hours:p.hours,sessionHours:p.sessionHours,maxUses:p.maxUses}),
+    revokeGuestInvite:id=>{if(!/^[a-f0-9-]{36}$/.test(String(id)))throw Error('Некорректная ссылка');return admin('/admin/desktop/guest-invites/'+id,'DELETE');},
+    revokeGuestAccount:id=>admin('/admin/desktop/guest-accounts/'+number(id),'DELETE'),
     getStats:()=>admin('/admin/desktop/stats'),
     getUsers:async q=>({users:await admin('/admin/v2/users?search='+encodeURIComponent(String(q||'')))}),
     getAudit:()=>admin('/admin/desktop/audit?limit=120'),
