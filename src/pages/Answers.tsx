@@ -1,3 +1,6 @@
+// GITUS_COMMUNITY_ACTIONS_V1
+import { jwtDecode } from "jwt-decode";
+import { apiUrl } from "@/lib/settings";
 // GITUS_COMMUNITY_UI_V1
 ﻿import React, { useState, useEffect } from 'react';
 import { Button } from "@/components/ui/button";
@@ -44,6 +47,24 @@ const Answers = () => {
     const { t } = useI18n();
     const [publishing,setPublishing]=useState(false);
     const token = localStorage.getItem('token');
+    const [deleteTarget,setDeleteTarget]=useState<{kind:"answer"|"comment";answerId:number;commentId?:number}|null>(null);
+    const [deleting,setDeleting]=useState(false);
+    let identity:{id?:number;role?:string;scope?:string;exp?:number}={};
+    try{if(token)identity=jwtDecode(token);}catch{}
+    const canDelete=(owner:number)=>Boolean(token&&identity.id&&(!identity.exp||identity.exp*1000>Date.now())&&((identity.role==="admin"&&identity.scope!=="platform-guest")||Number(owner)===Number(identity.id)));
+    const deletePublication=async()=>{
+        if(!deleteTarget||deleting||!token)return;
+        const target=deleteTarget;setDeleting(true);
+        try{
+            const path=target.kind==="answer"?"/forums/"+forumId+"/answers/"+target.answerId:"/answers/"+target.answerId+"/comments/"+target.commentId;
+            const response=await fetch(apiUrl(path),{method:"DELETE",headers:{Authorization:"Bearer "+token}});
+            const data=await response.json().catch(()=>null);
+            if(!response.ok)throw Error(data?.message||"Не удалось удалить публикацию.");
+            setAnswers(old=>target.kind==="answer"?old.filter(item=>item.id!==target.answerId):old.map(item=>item.id===target.answerId?{...item,comments:(item.comments||[]).filter(comment=>comment.id!==target.commentId)}:item));
+            setDeleteTarget(null);toast({title:target.kind==="answer"?"Ответ удалён":"Комментарий удалён"});
+        }catch(e){toast({title:"Ошибка",description:e instanceof Error?e.message:"Не удалось удалить публикацию.",variant:"destructive"});}
+        finally{setDeleting(false);}
+    };
     const isQuestionSolved = question?.status === "\u0440\u0435\u0448\u0451\u043d";
 
     const renderTextWithCode = (text = "", source = "forum-answer") => {
@@ -277,6 +298,7 @@ const Answers = () => {
                                                     <Badge variant="outline" className="text-xs">
                                                         {formatDateTime(answer.created_at)}
                                                     </Badge>
+                                                    {canDelete(answer.user_id)&&<Button type="button" size="icon" variant="ghost" className="h-8 w-8 shrink-0 text-muted-foreground hover:text-destructive" title="Удалить ответ" aria-label="Удалить ответ" onClick={()=>setDeleteTarget({kind:"answer",answerId:answer.id})}><Trash2 className="h-4 w-4"/></Button>}
                                                 </div>
                                             </div>
                                         </div>
@@ -308,6 +330,7 @@ const Answers = () => {
                                                                         <span className="text-xs text-gray-500 dark:text-gray-400">
                                                                             {formatDateTime(comment.created_at)}
                                                                         </span>
+                                                                        {canDelete(comment.user_id)&&<Button type="button" size="icon" variant="ghost" className="ml-auto h-7 w-7 shrink-0 text-muted-foreground hover:text-destructive" title="Удалить комментарий" aria-label="Удалить комментарий" onClick={()=>setDeleteTarget({kind:"comment",answerId:answer.id,commentId:comment.id})}><Trash2 className="h-3.5 w-3.5"/></Button>}
                                                                     </div>
                                                                     <div className="mt-1 text-sm text-gray-700 dark:text-gray-300">
                                                                         {renderTextWithCode(comment.comment, `forum-comment-${comment.id}`)}
@@ -362,6 +385,7 @@ const Answers = () => {
                 )}
 
                 {/* Модальное окно для добавления ответа */}
+                <Dialog open={!!deleteTarget} onOpenChange={open=>{if(!open&&!deleting)setDeleteTarget(null);}}><DialogContent className="max-w-sm"><DialogHeader><DialogTitle>{deleteTarget?.kind==="answer"?"Удалить ответ?":"Удалить комментарий?"}</DialogTitle></DialogHeader><p className="text-sm text-muted-foreground">{deleteTarget?.kind==="answer"?"Ответ и все комментарии к нему будут удалены без возможности восстановления.":"Комментарий будет удалён. Ответ и остальные комментарии сохранятся."}</p><div className="flex justify-end gap-2"><Button variant="outline" disabled={deleting} onClick={()=>setDeleteTarget(null)}>Отмена</Button><Button variant="destructive" disabled={deleting} onClick={()=>void deletePublication()}>{deleting?"Удаление…":"Удалить"}</Button></div></DialogContent></Dialog>
                 <Dialog open={showAddAnswerModal} onOpenChange={setShowAddAnswerModal}>
                     <DialogContent>
                         <DialogHeader>
