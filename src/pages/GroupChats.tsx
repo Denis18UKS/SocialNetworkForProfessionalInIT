@@ -1,3 +1,5 @@
+import { useChatActions } from "@/components/ChatActions";
+// GITUS_CHAT_ACTIONS_UI_V1
 import { confirmDialog,promptDialog } from "@/lib/dialogs";
 import { useChatReceipts,ReceiptMark } from "@/components/ChatReceipts";
 // GITUS_RECEIPTS_V1
@@ -99,6 +101,8 @@ interface GroupMessage {
     self_pinned?: boolean | number;
     sticker_id?: number | null;
     reply_to_id?: number | null;
+    forward_author?: string | null;
+    edited_at?: string | null;
 }
 
 interface DecodedToken {
@@ -187,6 +191,7 @@ const GroupChats = () => {
     const messagesContainerRef = useRef<HTMLDivElement | null>(null);
     const messageRefs = useRef<Record<number, HTMLDivElement | null>>({});
     const receipts = useChatReceipts("group",Number(chatId),currentUser?.id,messages,messageRefs);
+    const actions = useChatActions("group",Number(chatId),messages,currentUser?.id,rows=>setMessages(prev=>{const out=[...prev];for(const row of rows){const i=out.findIndex(m=>m.id===row.id);if(i>=0)out[i]={...out[i],...row};else out.push(row as GroupMessage);}return out;}));
     const [isRecording, setIsRecording] = useState(false);
     const mediaRecorder = useRef<MediaRecorder | null>(null);
     const audioChunks = useRef<Blob[]>([]);
@@ -1210,7 +1215,7 @@ const GroupChats = () => {
                                     {messages.map((msg) => { const expression = isExpressionMessage(msg); return (
                                         <motion.div
                                             key={msg.id}
-                                            {...replyGestures(() => { if (!msg.is_deleted) setReplyTarget(msg); })}
+                                            {...actions.gestures(msg,() => { if (!msg.is_deleted) setReplyTarget(msg); })}
                                             ref={(element) => {
                                                 messageRefs.current[msg.id] = element;
                                             }}
@@ -1219,6 +1224,7 @@ const GroupChats = () => {
                                             transition={{ duration: 0.2 }}
                                             className={`flex rounded-xl transition-shadow ${msg.user_id === currentUser?.id ? 'justify-end' : 'justify-start'} ${highlightedMessageId === msg.id ? 'ring-2 ring-[#6E59A5] ring-offset-4 ring-offset-gray-50 dark:ring-offset-gray-900/50' : ''}`}
                                         >
+                                            {actions.selection.length>0 && !msg.is_deleted && <input type="checkbox" aria-label="Выбрать сообщение" className="mx-2 self-center" checked={actions.selection.includes(msg.id)} onChange={()=>actions.toggle(msg.id)} />}
                                             <div
                                                 className={`min-w-0 max-w-[88%] break-words rounded-lg p-3 sm:max-w-[80%] sm:p-4 ${expression ? 'bg-transparent text-foreground shadow-none !p-1' : msg.user_id === currentUser?.id
                                                     ? 'bg-[#6E59A5] text-white rounded-tr-none'
@@ -1238,7 +1244,8 @@ const GroupChats = () => {
                                                 )}
 
                                                 <>
-                                                    {msg.reply_to_id ? <ReplyQuote message={messages.find(item => Number(item.id) === Number(msg.reply_to_id))} onJump={() => scrollToMessage(Number(msg.reply_to_id))} /> : null}
+                                                    {msg.forward_author && !msg.is_deleted && <div className="mb-1 text-sm font-semibold opacity-85">{msg.forward_author}</div>}
+                                                {msg.reply_to_id ? <ReplyQuote message={messages.find(item => Number(item.id) === Number(msg.reply_to_id))} onJump={() => scrollToMessage(Number(msg.reply_to_id))} /> : null}
                                                 {msg.sticker_id && !msg.is_deleted ? <StickerBubble stickerId={Number(msg.sticker_id)} /> : null}
                                                 {(!msg.sticker_id || msg.is_deleted) && msg.message && (!isVoiceMessage(msg) || revealedVoiceTextIds[msg.id]) && (
                                                         <div className="space-y-1 text-[14px] leading-relaxed md:text-[17px]">
@@ -1381,17 +1388,18 @@ const GroupChats = () => {
                                                         })()}
                                                 </>
 
+                                                {!msg.is_deleted && actions.bar(msg)}
                                                 {isMessagePinned(msg) ? (
                                                     <div className="mt-2 text-xs font-medium opacity-80">{getPinLabel(msg)}</div>
                                                 ) : null}
 
                                                 <div className="flex items-center justify-between mt-1">
                                                     <span className={`text-xs md:text-[13px] ${!expression && msg.user_id === currentUser?.id ? 'text-white/70' : 'text-gray-500 dark:text-gray-400'}`}>
-                                                        {formatDate(msg.created_at)}{msg.user_id === currentUser?.id && !msg.is_deleted && <ReceiptMark receipt={receipts[msg.id]} />}
+                                                        {msg.edited_at && !msg.is_deleted ? "изм. " : ""}{formatDate(msg.created_at)}{msg.user_id === currentUser?.id && !msg.is_deleted && <ReceiptMark receipt={receipts[msg.id]} />}
                                                     </span>
 
                                                     <div className="flex items-center gap-2 ml-2">
-                                                        {!msg.is_deleted && <ReplyAction onClick={() => setReplyTarget(msg)} />}
+                                                        {!msg.is_deleted && actions.menuButton(msg)}
                                                         <button
                                                             onClick={(e) => {
                                                                 e.stopPropagation();
@@ -1421,12 +1429,14 @@ const GroupChats = () => {
                                         </motion.div>
                                     ); })}
                                     <div ref={messagesEndRef} />
+                                    {actions.render({onReply:id=>{const m=messages.find(x=>x.id===id);if(m)setReplyTarget(m);},onPin:id=>{const m=messages.find(x=>x.id===id);if(m)void handleTogglePinMessage(m);},onDelete:id=>{const m=messages.find(x=>x.id===id);if(m){setMessageToDelete(m);setShowDeleteOptions(true);}}})}
                                 </div>
                             </div>
 
                             {/* Поле ввода сообщения */}
                             <div className="mobile-bottom-safe w-full min-w-0 max-w-full shrink-0 overflow-hidden border-t border-gray-200 bg-white px-2 pb-2 pt-2 dark:border-gray-700 dark:bg-gray-800 sm:p-4">
                                 <div className="mx-auto w-full min-w-0 max-w-5xl overflow-hidden">
+                                    {actions.selection.length>0&&<div className="mb-2 flex items-center justify-between rounded-lg bg-muted p-2"><span>Выбрано: {actions.selection.length}</span><div className="flex gap-2"><Button onClick={actions.forwardSelected}>Переслать</Button><Button variant="ghost" onClick={actions.clearSelection}>Отмена</Button></div></div>}
                                     {replyTarget && Number(replyTarget.group_chat_id) === Number(selectedChat?.id || chatId) && <ReplyComposer message={replyTarget} onCancel={() => setReplyTarget(null)} onJump={() => scrollToMessage(replyTarget.id)} />}
                                     <div className="mb-2 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
                                         <Button
