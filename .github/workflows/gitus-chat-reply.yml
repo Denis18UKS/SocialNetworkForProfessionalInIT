@@ -93,3 +93,34 @@ jobs:
       - name: Report remaining native browser dialogs
         run: |
           grep -RnE '\b(window\.)?(alert|confirm|prompt)\(' src admin-desktop/renderer --include='*.tsx' --include='*.ts' --include='*.js' | grep -v 'window.SBDialog\.' && exit 1 || true
+
+  database-integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: ci-only-socialbird
+          MYSQL_DATABASE: socialbird_test
+          MYSQL_ROOT_HOST: "%"
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h localhost -pci-only-socialbird"
+          --health-interval=10s --health-timeout=5s --health-retries=12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install test dependencies
+        run: npm ci --prefix backend --ignore-scripts
+        env:
+          PUPPETEER_SKIP_DOWNLOAD: "true"
+      - name: Test real MySQL restoration and chat actions
+        run: node deploy/test-gitus-chat-db.cjs
+        env:
+          GITUS_TEST_DB: socialbird_test
+          GITUS_TEST_DB_HOST: 127.0.0.1
+          GITUS_TEST_DB_PASSWORD: ci-only-socialbird
