@@ -1,3 +1,4 @@
+// GITUS_COMMUNITY_UI_V1
 ﻿import React, { useState, useEffect } from 'react';
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -41,9 +42,8 @@ const Answers = () => {
     const { toast } = useToast();
     const navigate = useNavigate();
     const { t } = useI18n();
+    const [publishing,setPublishing]=useState(false);
     const token = localStorage.getItem('token');
-    const userId = localStorage.getItem('userId');
-    const username = localStorage.getItem('username') || 'You';
     const isQuestionSolved = question?.status === "\u0440\u0435\u0448\u0451\u043d";
 
     const renderTextWithCode = (text = "", source = "forum-answer") => {
@@ -91,7 +91,7 @@ const Answers = () => {
             setAnswers(answersWithComments);
         } catch (error) {
             toast({
-                title: "Error",
+                title: "Ошибка",
                 description: error.message,
                 variant: "destructive"
             });
@@ -99,24 +99,26 @@ const Answers = () => {
     };
 
     const addAnswer = async () => {
+        if(publishing)return;
         if (!newAnswer.trim()) {
             toast({
-                title: "Error",
-                description: "Answer cannot be empty",
+                title: "Ошибка",
+                description: "Ответ не может быть пустым",
                 variant: "destructive"
             });
             return;
         }
 
-        if (!token || !userId) {
+        if (!token) {
             toast({
-                title: "Error",
-                description: "You must be logged in",
+                title: "Ошибка",
+                description: "Для публикации необходимо войти в аккаунт",
                 variant: "destructive"
             });
             return;
         }
 
+        setPublishing(true);
         try {
             const response = await fetch(`http://localhost:5000/forums/${forumId}/answers`, {
                 method: 'POST',
@@ -129,13 +131,11 @@ const Answers = () => {
                 }),
             });
 
-            if (!response.ok) throw new Error(`HTTP error: ${response.status}`);
+            if (!response.ok) { const data=await response.json().catch(()=>null); throw new Error(data?.message || (response.status===401?"Сессия истекла. Войдите снова.":response.status===429?"Лимит публикаций достигнут. Попробуйте позже.": "Не удалось выполнить запрос ("+response.status+")")); }
 
             const newAnswerFromDB = await response.json();
             setAnswers(prev => [...prev, {
                 ...newAnswerFromDB,
-                user: username,
-                user_id: Number(userId),
                 comments: []
             }]);
             setNewAnswer('');
@@ -150,28 +150,30 @@ const Answers = () => {
                 description: error.message || "Не удалось добавить ответ",
                 variant: "destructive"
             });
-        }
+        } finally {setPublishing(false);}
     };
 
     const addComment = async () => {
+        if(publishing)return;
         if (!newComment.text.trim() || !newComment.answerId) {
             toast({
-                title: "Error",
-                description: "Comment cannot be empty",
+                title: "Ошибка",
+                description: "Комментарий не может быть пустым",
                 variant: "destructive"
             });
             return;
         }
 
-        if (!token || !userId) {
+        if (!token) {
             toast({
-                title: "Error",
-                description: "You must be logged in",
+                title: "Ошибка",
+                description: "Для публикации необходимо войти в аккаунт",
                 variant: "destructive"
             });
             return;
         }
 
+        setPublishing(true);
         try {
             const response = await fetch(`http://localhost:5000/answers/${newComment.answerId}/comments`, {
                 method: 'POST',
@@ -184,7 +186,7 @@ const Answers = () => {
                 }),
             });
 
-            if (!response.ok) throw new Error(`HTTP error: ${response.status}`);
+            if (!response.ok) { const data=await response.json().catch(()=>null); throw new Error(data?.message || (response.status===401?"Сессия истекла. Войдите снова.":response.status===429?"Лимит публикаций достигнут. Попробуйте позже.": "Не удалось выполнить запрос ("+response.status+")")); }
 
             const newCommentFromDB = await response.json();
 
@@ -210,7 +212,7 @@ const Answers = () => {
                 description: error.message || "Не удалось добавить комментарий",
                 variant: "destructive"
             });
-        }
+        } finally {setPublishing(false);}
     };
 
     const formatDateTime = (dateString: string) => {
@@ -252,7 +254,7 @@ const Answers = () => {
                     </div>
                 </div>
 
-                <div className="space-y-6">
+                <div className="space-y-3">
                     {answers.length > 0 ? (
                         answers.map((answer, index) => (
                             <motion.div
@@ -261,8 +263,8 @@ const Answers = () => {
                                 animate={{ opacity: 1, y: 0 }}
                                 transition={{ delay: index * 0.1 }}
                             >
-                                <Card className="shadow-sm">
-                                    <CardHeader className="pb-2">
+                                <Card className="rounded-xl border-border/80 bg-card shadow-none">
+                                    <CardHeader className="p-3 pb-2 sm:p-4 sm:pb-2">
                                         <div className="flex items-center gap-3">
                                             <Avatar className="w-8 h-8">
                                                 <AvatarFallback>
@@ -279,7 +281,7 @@ const Answers = () => {
                                             </div>
                                         </div>
                                     </CardHeader>
-                                    <CardContent>
+                                    <CardContent className="px-3 pb-3 sm:px-4 sm:pb-4">
                                         <div className="mb-4 text-gray-800 dark:text-gray-200">
                                             {renderTextWithCode(answer.answer, `forum-answer-${answer.id}`)}
                                         </div>
@@ -293,7 +295,7 @@ const Answers = () => {
                                                 </h3>
                                                 <div className="space-y-3 pl-4 border-l-2 border-gray-200 dark:border-gray-700">
                                                     {answer.comments.map(comment => (
-                                                        <div key={comment.id} className="group relative hover:bg-gray-50 dark:hover:bg-gray-800 p-2 rounded-lg transition-colors">
+                                                        <div key={comment.id} className="group relative hover:bg-muted/50 p-2 rounded-lg transition-colors">
                                                             <div className="flex items-start gap-2">
                                                                 <Avatar className="w-6 h-6 mt-1">
                                                                     <AvatarFallback>
@@ -379,7 +381,7 @@ const Answers = () => {
                             >
                                 Отмена
                             </Button>
-                            <Button onClick={addAnswer}>Опубликовать ответ</Button>
+                            <Button disabled={publishing||!newAnswer.trim()} onClick={addAnswer}>Опубликовать ответ</Button>
                         </div>
                     </DialogContent>
                 </Dialog>
@@ -404,7 +406,7 @@ const Answers = () => {
                             >
                                 Отмена
                             </Button>
-                            <Button onClick={addComment}>Опубликовать комментарий</Button>
+                            <Button disabled={publishing||!newComment.text.trim()} onClick={addComment}>Опубликовать комментарий</Button>
                         </div>
                     </DialogContent>
                 </Dialog>
