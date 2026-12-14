@@ -1,3 +1,6 @@
+// GITUS_COMMUNITY_UI_V1
+import { Avatar, AvatarImage, AvatarFallback } from "@/components/ui/avatar";
+import { assetUrl } from "@/lib/settings";
 import React, { useState, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
 import { Button } from "@/components/ui/button";
@@ -18,6 +21,7 @@ interface User {
     isOnline?: boolean;
 }
 
+const cleanSkills=(value:string|null)=>(value||"").split(/[,;\n]+/).map(x=>x.trim()).filter(x=>x&&!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(x)).join(", ");
 const Users: React.FC = () => {
     const [users, setUsers] = useState<User[]>([]);
     const [loading, setLoading] = useState(true);
@@ -114,17 +118,18 @@ const Users: React.FC = () => {
     }, []);
 
     const filteredUsers = users.filter((user) => {
+        const skills=cleanSkills(user.skills);
         const matchesSearch =
             user.username.toLowerCase().includes(searchQuery.toLowerCase()) ||
-            (user.skills && user.skills.toLowerCase().includes(searchQuery.toLowerCase()));
+            skills.toLowerCase().includes(searchQuery.toLowerCase());
 
-        const matchesSkillsFilter = filterNoSkills ? user.skills !== null && user.skills.trim() !== "" : true;
+        const matchesSkillsFilter = filterNoSkills ? Boolean(skills) : true;
 
         return matchesSearch && matchesSkillsFilter;
     });
 
     const openProfile = (username: string) => {
-        navigate(`/users-profiles/${username}`);
+        navigate("/users-profiles/"+encodeURIComponent(username));
     };
 
     const addFriend = async (userId: number) => {
@@ -245,80 +250,14 @@ const Users: React.FC = () => {
                             <div className="animate-spin rounded-full h-12 w-12 border-t-2 border-b-2 border-[#6E59A5]"></div>
                         </div>
                     ) : filteredUsers.length > 0 ? (
-                        <div className="grid gap-4 sm:grid-cols-1 md:grid-cols-2">
-                            {filteredUsers.map((user) => (
-                                <motion.div
-                                    key={user.id}
-                                    initial={{ opacity: 0, y: 10 }}
-                                    animate={{ opacity: 1, y: 0 }}
-                                    transition={{ duration: 0.2 }}
-                                    className="bg-white dark:bg-gray-800 rounded-xl shadow-sm hover:shadow-md transition-shadow overflow-hidden border border-gray-200 dark:border-gray-700"
-                                >
-                                    <div className="p-5">
-                                        <div className="flex items-start space-x-4">
-                                            <div className="relative">
-                                                <img
-                                                    src={user.avatar ? `http://localhost:5000${user.avatar}` : "/images/default-avatar.png"}
-                                                    alt={user.username}
-                                                    className="w-14 h-14 rounded-full object-cover border-2 border-[#6E59A5]/20"
-                                                />
-                                                <span className={`absolute bottom-0 right-0 h-3.5 w-3.5 rounded-full border-2 border-white dark:border-gray-800 ${user.isOnline ? "bg-green-500" : "bg-gray-400"}`} />
-                                            </div>
-                                            <div className="flex-1 min-w-0">
-                                                <h3 className="text-lg font-semibold text-gray-900 dark:text-white truncate">
-                                                    {user.username}
-                                                </h3>
-                                                <p className="text-xs text-gray-500 dark:text-gray-400">
-                                                    {user.isOnline ? "Онлайн" : "Оффлайн"}
-                                                </p>
-                                                <p className={`text-sm ${user.skills ? "text-[#6E59A5] dark:text-[#9b87f5]" : "text-gray-500 dark:text-gray-400"}`}>
-                                                    {user.skills || "Навыки не указаны"}
-                                                </p>
-                                            </div>
-                                        </div>
-
-                                        <div className="mt-4 flex flex-wrap gap-2">
-                                            <Button
-                                                variant="outline"
-                                                className="border-[#6E59A5] text-[#6E59A5] hover:bg-[#6E59A5]/10"
-                                                onClick={() => openProfile(user.username)}
-                                            >
-                                                <User className="h-4 w-4 mr-2" />
-                                                Профиль
-                                            </Button>
-                                            
-                                            {user.friendshipStatus === "none" ? (
-                                                <Button
-                                                    className="bg-[#6E59A5] hover:bg-[#5a4a8a]"
-                                                    onClick={() => addFriend(user.id)}
-                                                >
-                                                    <UserPlus className="h-4 w-4 mr-2" />
-                                                    Добавить
-                                                </Button>
-                                            ) : user.friendshipStatus === "pending" ? (
-                                                <Button
-                                                    variant="outline"
-                                                    className="text-gray-500 dark:text-gray-400"
-                                                    disabled
-                                                >
-                                                    <Clock className="h-4 w-4 mr-2" />
-                                                    Заявка отправлена
-                                                </Button>
-                                            ) : user.friendshipStatus === "accepted" ? (
-                                                <Button
-                                                    variant="outline"
-                                                    className="border-red-300 text-red-600 hover:bg-red-50 dark:border-red-900 dark:text-red-300 dark:hover:bg-red-950/30"
-                                                    onClick={() => removeFriend(user.id)}
-                                                >
-                                                    <UserMinus className="h-4 w-4 mr-2" />
-                                                    Удалить из друзей
-                                                </Button>
-                                            ) : null}
-                                        </div>
-                                    </div>
-                                </motion.div>
-                            ))}
-                        </div>
+                        <div className="grid min-w-0 gap-3 md:grid-cols-2">
+{filteredUsers.map(user=>(<motion.article key={user.id} initial={{opacity:0,y:6}} animate={{opacity:1,y:0}} className="min-w-0 overflow-hidden rounded-xl border border-border/80 bg-card transition-colors hover:border-primary/30">
+<div className="flex items-start gap-3 p-3 sm:p-4">
+<div className="relative shrink-0"><Avatar className="h-11 w-11 border border-border"><AvatarImage src={user.avatar?assetUrl(user.avatar):undefined} alt="" className="object-cover"/><AvatarFallback className="bg-primary/15 font-semibold text-primary">{user.username.trim().charAt(0).toUpperCase()||"U"}</AvatarFallback></Avatar><span aria-label={user.isOnline?"Онлайн":"Офлайн"} className={"absolute bottom-0 right-0 h-3 w-3 rounded-full border-2 border-card "+(user.isOnline?"bg-emerald-500":"bg-muted-foreground")}/></div>
+<div className="min-w-0 flex-1"><button type="button" onClick={()=>openProfile(user.username)} className="max-w-full break-all text-left text-sm font-semibold text-foreground hover:text-primary hover:underline sm:text-base">{user.username}</button><p className="mt-0.5 text-xs text-muted-foreground">{user.isOnline?"Онлайн":"Офлайн"}</p><p className="mt-1 break-words text-xs text-muted-foreground">{cleanSkills(user.skills)||"Навыки не указаны"}</p></div></div>
+<div className="flex flex-wrap items-center gap-1 border-t border-border/60 px-2 py-1.5 sm:px-3"><Button size="sm" variant="ghost" className="h-8 gap-1.5 px-2.5 text-xs" onClick={()=>openProfile(user.username)}><User className="h-4 w-4"/>Профиль</Button>
+{(user.friendshipStatus==="none"||user.friendshipStatus==="declined")?<Button size="sm" variant="secondary" className="ml-auto h-8 gap-1.5 px-2.5 text-xs" onClick={()=>addFriend(user.id)}><UserPlus className="h-4 w-4"/>Добавить</Button>:user.friendshipStatus==="pending"?<Button size="sm" variant="ghost" disabled className="ml-auto h-8 gap-1.5 px-2.5 text-xs"><Clock className="h-4 w-4"/>Заявка отправлена</Button>:user.friendshipStatus==="accepted"?<Button size="sm" variant="ghost" className="ml-auto h-8 gap-1.5 px-2.5 text-xs text-muted-foreground hover:text-destructive" onClick={()=>removeFriend(user.id)}><UserMinus className="h-4 w-4"/>Удалить из друзей</Button>:null}</div>
+</motion.article>))}</div>
                     ) : (
                         <motion.div
                             initial={{ opacity: 0 }}
