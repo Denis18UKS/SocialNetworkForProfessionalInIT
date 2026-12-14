@@ -68,9 +68,9 @@ public final class LiveKitNotificationActionReceiver extends BroadcastReceiver {
         new Thread(() -> {
             try {
                 Request request = new Request.Builder()
-                    .url("https://api.socialbird.ru/livekit/calls/" + id + "/leave")
+                    .url("https://api.socialbird.ru/livekit/push/native-decline")
                     .header("Authorization", "Bearer " + token)
-                    .post(RequestBody.create("{}", MediaType.get("application/json")))
+                    .post(RequestBody.create("{\"callId\":\""+id+"\"}", MediaType.get("application/json")))
                     .build();
                 try (Response response = HTTP.newCall(request).execute()) { }
             } catch (Exception ignored) {
