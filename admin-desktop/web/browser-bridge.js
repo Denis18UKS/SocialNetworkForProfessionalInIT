@@ -1,10 +1,40 @@
 /* Browser adapter for the same renderer shipped in the desktop installer.
-   Administrative session is memory-only and requires the existing email 2FA. */
+   Administrative session is tab-scoped, expires on the server, and requires email 2FA. */
 (() => {
   'use strict';
   const API = 'https://api.socialbird.ru';
   let loginToken='', adminToken='', expires=0, loginUser='', cinemaFrame=null;
+  // GITUS_ADMIN_UPLOAD_V2: no password or privileged token in persistent localStorage.
+  const SESSION='sb.admin.session.v2',UPLOADS='sb.admin.uploads.v2';
   const files=new Map(), listeners=new Set();
+  let activeUploads=0;
+  const readStore=(key,fallback)=>{try{return JSON.parse(sessionStorage.getItem(key)||'null')??fallback;}catch{return fallback;}};
+  const writeStore=(key,value)=>{try{sessionStorage.setItem(key,JSON.stringify(value));}catch{}};
+  const dropStore=key=>{try{sessionStorage.removeItem(key);}catch{}};
+  const digest=async data=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',data)),b=>b.toString(16).padStart(2,'0')).join('');
+  const siteBinding=token=>digest(new TextEncoder().encode(token));
+  const fileKey=async f=>{
+    const span=65536,positions=[0,Math.max(0,Math.floor(f.size/2)-span/2),Math.max(0,f.size-span)];
+    const samples=await Promise.all(positions.map(async p=>digest(await f.slice(p,p+span).arrayBuffer())));
+    return digest(new TextEncoder().encode(JSON.stringify([f.name,f.size,f.lastModified,...samples])));
+  };
+  const uploadRecord=key=>readStore(UPLOADS,{})[key];
+  const saveUpload=(key,value)=>{const all=readStore(UPLOADS,{});if(value)all[key]=value;else delete all[key];writeStore(UPLOADS,all);};
+  async function remember(){
+    if(!adminToken||!loginUser)return;
+    writeStore(SESSION,{token:adminToken,expires,binding:await siteBinding(loginUser)});
+  }
+  async function restore(){
+    const saved=readStore(SESSION,null),site=localStorage.getItem('token');
+    if(!saved||!site||localStorage.getItem('role')!=='admin'||!Number.isFinite(saved.expires)||saved.expires<=Date.now()){dropStore(SESSION);return null;}
+    if(saved.binding!==await siteBinding(site)){dropStore(SESSION);dropStore(UPLOADS);return null;}
+    try{
+      const data=await request('/admin/desktop/session',{token:saved.token});
+      if(!data?.ok||!data.admin)throw Error('Сессия недействительна');
+      adminToken=saved.token;expires=saved.expires;loginUser=site;
+      return {admin:data.admin,expiresInSeconds:Math.floor((expires-Date.now())/1000)};
+    }catch(e){if(e.status===401||e.status===403)dropStore(SESSION);throw e;}
+  }
   const sleep=ms=>new Promise(r=>setTimeout(r,ms));
   const requireSession=()=>{
     if(!adminToken||Date.now()>=expires||localStorage.getItem('role')!=='admin'||localStorage.getItem('token')!==loginUser){
@@ -13,7 +43,7 @@
     return adminToken;
   };
   function clear(){
-    loginToken='';adminToken='';expires=0;loginUser='';files.clear();listeners.clear();
+    loginToken='';adminToken='';expires=0;loginUser='';files.clear();listeners.clear();dropStore(SESSION);
     cinemaFrame?.remove();cinemaFrame=null;
   }
   async function request(route,{method='GET',body,token,raw=false,timeout=30000}={}){
@@ -22,7 +52,7 @@
     try{
       const response=await fetch(API+route,{method,headers:{Accept:'application/json',...(token?{Authorization:'Bearer '+token}:{}),...(body===undefined?{}:{'Content-Type':raw?'application/octet-stream':'application/json'})},body:body===undefined?undefined:raw?body:JSON.stringify(body),cache:'no-store',credentials:'omit',redirect:'error',referrerPolicy:'no-referrer',signal:controller.signal});
       const data=await response.json().catch(()=>({}));
-      if(!response.ok)throw Error(data.message||'HTTP '+response.status);
+      if(!response.ok)throw Object.assign(Error(data.message||'HTTP '+response.status),{status:response.status});
       return data;
     }finally{clearTimeout(timer);}
   }
@@ -54,6 +84,7 @@
     input.addEventListener('change',()=>finish(input.files?.[0]||null),{once:true});input.addEventListener('cancel',()=>finish(null),{once:true});input.click();
   });
   const api={
+    restoreSession:restore,
     login:async credentials=>{
       clear();
       const siteToken=localStorage.getItem('token');
@@ -68,7 +99,7 @@
       const data=await request('/admin/desktop/confirm-code',{method:'POST',token:loginToken,body:{challengeId:p.challengeId,code:p.code}});
       if(!data.token||!data.admin)throw Error('Не получена защищённая сессия.');
       adminToken=data.token;expires=Date.now()+Number(data.expiresInSeconds||1800)*1000;loginToken='';
-      return {admin:data.admin,expiresInSeconds:data.expiresInSeconds};
+      await remember();return {admin:data.admin,expiresInSeconds:data.expiresInSeconds};
     },
     getGuestInvites:()=>admin('/admin/desktop/guest-invites'),
     createGuestInvite:p=>admin('/admin/desktop/guest-invites','POST',{label:p.label,hours:p.hours,sessionHours:p.sessionHours,maxUses:p.maxUses}),
@@ -106,17 +137,46 @@
     pickCinemaVideo:pick,
     uploadCinemaVideo:async id=>{
       const f=files.get(String(id));if(!f)throw Error('Выберите файл заново.');
-      const root='/admin/desktop/cinema/uploads';
-      const started=await admin(root,'POST',{fileName:f.name,fileSize:f.size,mimeType:f.type||'video/mp4'});
-      const chunk=Number(started.chunkSize),count=Number(started.totalChunks);
-      if(!Number.isSafeInteger(chunk)||chunk<=0||count!==Math.ceil(f.size/chunk)||!started.uploadId)throw Error('Некорректная сессия загрузки');
-      const base=root+'/'+encodeURIComponent(started.uploadId);let next=0,loaded=0;
-      const worker=async()=>{while(next<count){const i=next++,part=f.slice(i*chunk,Math.min(f.size,(i+1)*chunk));let last;
-        for(let attempt=0;attempt<3;attempt++){try{await request(base+'/chunks/'+i,{method:'PUT',body:part,raw:true,token:requireSession(),timeout:120000});last=null;break;}catch(e){last=e;if(attempt<2)await sleep(350*(attempt+1));}}
-        if(last)throw last;loaded+=part.size;notify({fileId:id,name:f.name,loaded,total:f.size,percent:Math.min(95,Math.round(loaded/f.size*95))});
-      }};
-      const results=await Promise.allSettled(Array.from({length:Math.min(4,count)},worker));const failed=results.find(r=>r.status==='rejected');if(failed)throw failed.reason;
-      const result=await poll(await request(base+'/complete',{method:'POST',body:{},token:requireSession(),timeout:180000}),f);files.delete(String(id));return result;
+      if(activeUploads)throw Error('Дождитесь завершения текущей загрузки.');
+      activeUploads++;
+      try{
+        const key=await fileKey(f),binding=await siteBinding(loginUser),root='/admin/desktop/cinema/uploads';
+        let saved=uploadRecord(key),started=null;
+        if(saved?.binding===binding&&saved.uploadId){
+          try{started=await admin(root+'/'+encodeURIComponent(saved.uploadId));}
+          catch(e){if(e.status!==404&&e.status!==410)throw e;saveUpload(key,null);}
+        }
+        if(started?.result){
+          const result=await poll(started.result,f);files.delete(String(id));saveUpload(key,null);return result;
+        }
+        if(!started){
+          started=await admin(root,'POST',{fileName:f.name,fileSize:f.size,mimeType:f.type||'video/mp4'});
+          saveUpload(key,{binding,uploadId:started.uploadId});
+        }
+        const chunk=Number(started.chunkSize),count=Number(started.totalChunks);
+        if(!Number.isSafeInteger(chunk)||chunk<=0||count!==Math.ceil(f.size/chunk)||!started.uploadId||started.fileSize!==undefined&&Number(started.fileSize)!==f.size)throw Error('Некорректная сессия загрузки');
+        const base=root+'/'+encodeURIComponent(started.uploadId),received=new Set((started.receivedChunks||[]).filter(i=>Number.isSafeInteger(i)&&i>=0&&i<count));
+        const sizeAt=i=>Math.min(chunk,f.size-i*chunk);
+        let next=0,loaded=[...received].reduce((n,i)=>n+sizeAt(i),0),initial=loaded,start=performance.now(),stopped=false;
+        const progress=()=>{
+          const speed=(loaded-initial)/Math.max(1,(performance.now()-start)/1000),eta=speed>0?(f.size-loaded)/speed:0;
+          notify({fileId:id,name:f.name,loaded,total:f.size,percent:Math.min(95,Math.round(loaded/f.size*95)),speedBytesPerSecond:speed,etaSeconds:eta,resumed:initial>0});
+        };
+        progress();
+        const worker=async()=>{while(!stopped&&next<count){
+          const i=next++;if(received.has(i))continue;
+          const part=f.slice(i*chunk,Math.min(f.size,(i+1)*chunk));let last;
+          for(let attempt=0;attempt<5;attempt++){
+            try{await request(base+'/chunks/'+i,{method:'PUT',body:part,raw:true,token:requireSession(),timeout:600000});last=null;break;}
+            catch(e){last=e;if([400,401,403,404,413,507].includes(e.status))break;if(attempt<4)await sleep(Math.min(10000,500*2**attempt));}
+          }
+          if(last){stopped=true;throw last;}loaded+=part.size;progress();
+        }};
+        const results=await Promise.allSettled(Array.from({length:Math.min(6,count)},worker));const failed=results.find(r=>r.status==='rejected');if(failed)throw failed.reason;
+        notify({name:f.name,loaded:f.size,total:f.size,percent:96,phase:'assembly',message:'Файл передан. Сервер собирает видео…'});
+        const completed=await request(base+'/complete',{method:'POST',body:{},token:requireSession(),timeout:900000});
+        const result=await poll(completed,f);files.delete(String(id));saveUpload(key,null);return result;
+      }finally{activeUploads--;}
     },
     normalizeExistingCinemaVideo:async p=>poll(await admin('/admin/desktop/cinema/normalize-existing','POST',{mediaUrl:p.mediaUrl}),{name:p.name||'Видео',size:0}),
     onCinemaUploadProgress:callback=>{listeners.add(callback);return()=>listeners.delete(callback);},
@@ -126,12 +186,13 @@
       const close=document.createElement('button');close.type='button';close.className='secondary web-cinema-close';close.textContent='← Вернуться в админку';
       const frame=document.createElement('iframe');frame.title='Библиотека C-Party';frame.src='./cinema.html';frame.referrerPolicy='no-referrer';
       overlay.append(close,frame);document.body.append(overlay);cinemaFrame=overlay;
-      close.onclick=()=>{overlay.remove();cinemaFrame=null;listeners.clear();};return {opened:true};
+      close.onclick=()=>{if(activeUploads&&!window.confirm('Загрузка ещё идёт. При закрытии окна может потребоваться снова выбрать этот же файл. Закрыть?'))return;overlay.remove();cinemaFrame=null;listeners.clear();};return {opened:true};
     },
-    logout:async()=>clear(),
+    logout:async()=>{clear();dropStore(UPLOADS);},
     openSite:()=>{window.top.location.href='https://socialbird.ru/';}
   };
   Object.defineProperty(window,'socialBirdAdmin',{value:Object.freeze(api),writable:false,configurable:false});
   window.addEventListener('storage',e=>{if(e.key==='token'||e.key==='role'){if(loginUser&&localStorage.getItem('token')!==loginUser||localStorage.getItem('role')!=='admin'){clear();location.reload();}}});
-  window.addEventListener('pagehide',clear);
+  window.addEventListener('pagehide',()=>{files.clear();listeners.clear();});
+  window.addEventListener('beforeunload',event=>{if(activeUploads){event.preventDefault();event.returnValue='';}});
 })();
