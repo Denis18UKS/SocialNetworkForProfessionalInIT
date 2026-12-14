@@ -54,7 +54,13 @@ export const stickerImageUrl = (path?: string | null) => {
   if (!path) return "";
   // Built-in stickers are Vite public assets, not API resources.
   const builtIn = path.match(/^(?:https?:\/\/[^/]+)?\/?stickers\/socialbird\/(bird-(?:bug|code|coffee|hello|love|rocket|sleep|wow)\.svg)(?:[?#].*)?$/i);
-  if (builtIn) return `${import.meta.env.BASE_URL}stickers/socialbird/${builtIn[1]}`;
+  // GITUS_FLUENT_STICKER_URLS
+  const localFluent = path.match(/^\/?emoji\/twemoji\/stickers\/([a-z]+\.png)$/);
+  if(localFluent) return import.meta.env.BASE_URL+"emoji/twemoji/stickers/"+localFluent[1];
+  if(builtIn){
+    const legacy:Record<string,string>={"bird-code.svg":"laptop","bird-hello.svg":"wave","bird-coffee.svg":"coffee","bird-bug.svg":"bug","bird-rocket.svg":"rocket","bird-love.svg":"love","bird-sleep.svg":"sleep","bird-wow.svg":"wow"};
+    return import.meta.env.BASE_URL+"emoji/twemoji/stickers/"+legacy[builtIn[1].toLowerCase()]+".png";
+  }
   return assetUrl(path);
 };
 

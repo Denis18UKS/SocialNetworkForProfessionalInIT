@@ -23,6 +23,8 @@ on:
       - "deploy/*gitus-chat*"
       - "deploy/apply-gitus-cparty-sound.mjs"
       - "deploy/install-chat-emoji-assets.sh"
+      - "deploy/*gitus-expression-library*"
+      - "deploy/build-gitus-reaction-catalog.mjs"
       - ".github/workflows/gitus-chat-reply.yml"
   workflow_dispatch:
 permissions:
@@ -59,6 +61,7 @@ jobs:
           node deploy/apply-gitus-chat-receipts.mjs
           node deploy/apply-gitus-chat-actions-ui.mjs
           node deploy/apply-gitus-chat-compact.mjs
+          node deploy/apply-gitus-expression-library.mjs
           node deploy/test-gitus-chat-compact.mjs
           node deploy/apply-gitus-chat-dialog-host.mjs
           node deploy/apply-gitus-social-dialogs.mjs
@@ -73,7 +76,9 @@ jobs:
           grep -Fq 'getGuestHistory' public/admin-console/guests.js
           test -s public/admin-console/dialogs.js
       - name: Install local SVG emoji set
-        run: bash deploy/install-chat-emoji-assets.sh
+        run: |
+          bash deploy/install-chat-emoji-assets.sh
+          bash deploy/install-gitus-expression-library.sh
       - name: Install dependencies
         run: npm ci
         env:
@@ -88,6 +93,9 @@ jobs:
           test -s dist/admin-console/guests.js
           test -s dist/admin-console/dialogs.js
           test -s dist/emoji/twemoji/1f602.svg
+          test -s dist/emoji/twemoji/reactions.json
+          test -s dist/emoji/twemoji/stickers/bird.png
+          test -s dist/emoji/twemoji/stickers/LICENSE
           test -s dist/emoji-attribution.txt
           grep -rlF '/emoji/twemoji/' dist/assets --include='*.js' >/dev/null
           grep -rlF 'replyToId' dist/assets --include='*.js' >/dev/null

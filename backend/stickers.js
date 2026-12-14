@@ -82,6 +82,12 @@ const registerStickers = ({
                         [packId, key, imageUrl, sortOrder]
                     );
                 }
+                // GITUS_FLUENT_STICKERS_V1 — separate pack, existing sticker IDs preserved.
+                await db.query("INSERT INTO sticker_packs (slug,name,icon_url,sort_order,is_active) VALUES ('fluent-3d','Fluent 3D','/emoji/twemoji/stickers/bird.png',20,1) ON DUPLICATE KEY UPDATE name=VALUES(name),icon_url=VALUES(icon_url),is_active=1");
+                const [[fluent]]=await db.query("SELECT id FROM sticker_packs WHERE slug='fluent-3d'");
+                for(const [index,key] of ["bird","penguin","cat","dog","fox","owl","panda","koala","rabbit","heart","rocket","party","happy","laugh","cry","love","think","coffee","bug","sleep","wow","fire","cool","hug","laptop","wave","thumb","skull"].entries()){
+                    await db.query("INSERT INTO stickers (pack_id,sticker_key,image_url,sort_order,is_active) VALUES (?,?,?,?,1) ON DUPLICATE KEY UPDATE image_url=VALUES(image_url),sort_order=VALUES(sort_order),is_active=1",[fluent.id,key,"/emoji/twemoji/stickers/"+key+".png",index*10]);
+                }
             })().catch((error) => {
                 schemaPromise = null;
                 throw error;
