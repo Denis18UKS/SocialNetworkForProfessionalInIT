@@ -5,17 +5,19 @@ const mark='GITUS_COMMUNITY_ACTIONS_V1';
 const swap=(s,a,b)=>{if(s.split(a).length!==2)throw Error('Missing/ambiguous: '+a.slice(0,120));return s.replace(a,()=>b);};
 let b=fs.readFileSync(backend,'utf8'),g=fs.readFileSync(guest,'utf8'),a=fs.readFileSync(answers,'utf8');
 if(!b.includes(mark)){
- const start=b.indexOf("app.delete('/friends/:friendId'");
- const end=b.indexOf("app.get('/chats', verifyToken",start);
- if(start<0||end<0)throw Error('Existing friendship route boundary not found');
- const old=b.slice(start,end);
- if(!old.includes("app.get('/friend-requests'")||!old.includes('/friend-requests/accept/:friendId')||!old.includes('/friend-requests/reject/:friendId'))throw Error('Unexpected friendship routes');
- // Preserve unrelated routes in production if present: stop rather than remove them.
- const routes=[...old.matchAll(/app\.(get|post|patch|put|delete|use)\(\s*['"]([^'"]+)['"]/g)].map(m=>m[2]);
- if(routes.length!==4||routes.some(r=>!['/friends/:friendId','/friend-requests','/friend-requests/accept/:friendId','/friend-requests/reject/:friendId'].includes(r)))throw Error('Unexpected intervening routes: '+routes.join(','));
- b=b.slice(0,start)+'// '+mark+'\nrequire("./community-actions.cjs").installCommunityActions({app,db,verifyToken,notifyClients});\n\n'+b.slice(end);
- b=swap(b,'SELECT a.id, a.answer, a.created_at, u.username AS user','SELECT a.id, a.user_id, a.answer, a.created_at, u.username AS user');
- b=swap(b,'SELECT c.id, c.comment, c.created_at, u.username AS user','SELECT c.id, c.user_id, c.comment, c.created_at, u.username AS user');
+ const expected=['/friends/:friendId','/friend-requests','/friend-requests/accept/:friendId','/friend-requests/reject/:friendId'];
+ const declarations=[...b.matchAll(/app\.(get|post|patch|put|delete|use)\(\s*['"]([^'"]+)['"]/g)];
+ const legacy=declarations.filter(m=>expected.includes(m[2]));
+ if(legacy.length!==4||new Set(legacy.map(m=>m[2])).size!==4)throw Error('Existing friendship routes not recognized');
+ const start=Math.min(...legacy.map(m=>m.index));
+ const end=declarations.find(m=>m.index>Math.max(...legacy.map(x=>x.index)))?.index;
+ const registration='// '+mark+'\nrequire("./community-actions.cjs").installCommunityActions({app,db,verifyToken,notifyClients});\n\n';
+ // If the live server has extra routes between these handlers, keep them and
+ // register the stricter handlers first rather than removing unrelated code.
+ const contiguous=end!==undefined&&declarations.filter(m=>m.index>=start&&m.index<end).every(m=>expected.includes(m[2]));
+ b=contiguous?b.slice(0,start)+registration+b.slice(end):b.slice(0,start)+registration+b.slice(start);
+ if(!b.includes('SELECT a.id, a.user_id, a.answer, a.created_at, u.username AS user'))b=swap(b,'SELECT a.id, a.answer, a.created_at, u.username AS user','SELECT a.id, a.user_id, a.answer, a.created_at, u.username AS user');
+ if(!b.includes('SELECT c.id, c.user_id, c.comment, c.created_at, u.username AS user'))b=swap(b,'SELECT c.id, c.comment, c.created_at, u.username AS user','SELECT c.id, c.user_id, c.comment, c.created_at, u.username AS user');
 }
 if(!g.includes(mark)){
  g=swap(g,"if(!READ.test(path))fail(403,'Этот раздел недоступен гостям.');","if(path!=='/friend-requests/outgoing'&&!READ.test(path))fail(403,'Этот раздел недоступен гостям.');");
@@ -24,8 +26,8 @@ if(!g.includes(mark)){
  if(i<0)throw Error('Guest forum quota anchor missing');
  const add=[
  '   // '+mark,
- "   if(method==='DELETE'&&(/^\\/friends\\/\\d+$/.test(path)||/^\\/friend-requests\\/cancel\\/\\d+$/.test(path))){await rate(uid,'friend-actions',86400,20);return next();}",
- "   if(method==='DELETE'&&(/^\\/forums\\/\\d+\\/answers\\/\\d+$/.test(path)||/^\\/answers\\/\\d+\\/comments\\/\\d+$/.test(path))){await rate(uid,'forum-deletions',86400,30);return next();}",
+ "   if(method==='DELETE'&&(/^\\/friends\\/\\d+$/.test(path)||/^\\/friend-requests\\/cancel\\/\\d+$/.test(path))){return next();}",
+ "   if(method==='DELETE'&&(/^\\/forums\\/\\d+\\/answers\\/\\d+$/.test(path)||/^\\/answers\\/\\d+\\/comments\\/\\d+$/.test(path))){return next();}",
  ].join('\n')+'\n';
  g=g.slice(0,i)+add+g.slice(i);
 }
