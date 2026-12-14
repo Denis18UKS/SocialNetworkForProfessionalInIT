@@ -39,6 +39,7 @@ if(!n.includes(marker)){
  n=one(n,'        type,\n        title: presentation.title,','        // '+marker+'\n        type,\n        callId: data.callId,\n        expiresAt: data.expiresAt,\n        recipientId: data.recipientId,\n        livekit: data.livekit,\n        title: presentation.title,');
  n=one(n,"ttl: type === 'CALL_INVITE' ? '150s' : type === 'CALL_HANGUP' ? '60s' : '300s',","ttl: type === 'CALL_INVITE' && data.livekit ? Math.max(0,Math.min(60,Math.floor((Number(data.expiresAt)-Date.now())/1000)))+'s' : type === 'CALL_INVITE' ? '150s' : type === 'CALL_HANGUP' ? '60s' : '300s',");
  n=one(n,"await sendOne(row, type, data, presentation);","await sendOne(row, type, {...data,recipientId:Number(row.user_id)}, presentation);");
+ n=one(n,"    if (type === 'CALL_INVITE') {\n        return data.mode === 'group'","    if (type === 'CALL_INVITE') {\n        if(data.livekit&&/^[a-f0-9-]{36}$/i.test(String(data.callId)))return '/?sb_call_id='+encodeURIComponent(data.callId);\n        return data.mode === 'group'");
  // A targeted hangup may originate from the caller or the recipient itself.
  n=one(n,".filter((id) => id > 0 && id !== senderId);",".filter((id) => id > 0 && (notification?.type === 'CALL_HANGUP' && data.livekit || id !== senderId));");
 }
