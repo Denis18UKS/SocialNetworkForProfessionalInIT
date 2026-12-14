@@ -22,7 +22,7 @@ mkdir -p "$stage/deploy"
 run git show "$ref:deploy/apply-gitus-cparty-poster-cards.mjs" > "$stage/deploy/apply-gitus-cparty-poster-cards.mjs"
 chown -R socialbird:socialbird "$stage"
 chmod 755 "$stage"
-run bash -c 'cd "$1"; node deploy/apply-gitus-cparty-poster-cards.mjs; npm run build' _ "$stage"
+run bash -c 'set -e;cd "$1"; node deploy/apply-gitus-cparty-poster-cards.mjs; npm run build' _ "$stage"
 test -s "$stage/dist/index.html"
 grep -rlF 'Постер не добавлен' "$stage/dist/assets" --include='*.js' >/dev/null
 if [[ -d "$APP/dist/assets" ]]; then cp -an "$APP/dist/assets/." "$stage/dist/assets/";fi
