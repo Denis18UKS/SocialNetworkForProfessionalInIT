@@ -1,3 +1,4 @@
+import SocialDialogHost from "@/components/SocialDialogHost";
 // GITUS_PLATFORM_GUEST_ROUTES_V1
 import PlatformGuestEntry, {PlatformGuestAccount,PlatformGuestGuard} from "./pages/PlatformGuest";
 import { useEffect } from "react";
@@ -159,6 +160,7 @@ const App = () => {
         <Toaster />
         <Sonner />
         <MediaViewerHost />
+        <SocialDialogHost />
         <AuthProvider>
           <BrowserRouter>
             <CallProvider>

@@ -3940,6 +3940,8 @@ nativeFcmPush = registerNativeFcmPush({ app, db, verifyToken });
 ({ queueOfflineCallSignal, deliverPendingCallSignals } = registerOfflineCallQueue({ db, isUserOnline }));
 
 // SOCIALBIRD_CHAT_EXPRESSION_V1: sticker-routes
+// GITUS_CHAT_ACTIONS_V1
+require('./chat-actions.cjs').registerChatActions({app,db,verifyToken,notifyClients,getChatParticipants,hasUserBlockBetween});
 registerStickers({
     app,
     db,

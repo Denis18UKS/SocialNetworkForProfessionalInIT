@@ -1,3 +1,6 @@
+import { confirmDialog,promptDialog } from "@/lib/dialogs";
+import { useChatReceipts,ReceiptMark } from "@/components/ChatReceipts";
+// GITUS_RECEIPTS_V1
 ﻿import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { jwtDecode } from 'jwt-decode';
@@ -183,6 +186,7 @@ const GroupChats = () => {
     const messagesEndRef = useRef<HTMLDivElement | null>(null);
     const messagesContainerRef = useRef<HTMLDivElement | null>(null);
     const messageRefs = useRef<Record<number, HTMLDivElement | null>>({});
+    const receipts = useChatReceipts("group",Number(chatId),currentUser?.id,messages,messageRefs);
     const [isRecording, setIsRecording] = useState(false);
     const mediaRecorder = useRef<MediaRecorder | null>(null);
     const audioChunks = useRef<Blob[]>([]);
@@ -486,7 +490,7 @@ const GroupChats = () => {
     };
 
     const handleClearGroupChat = async () => {
-        if (!selectedChat || !window.confirm("Очистить этот групповой чат только у себя?")) return;
+        if (!selectedChat || !await confirmDialog("Очистить этот групповой чат только у себя?")) return;
         const token = localStorage.getItem("token");
         if (!token) return;
 
@@ -512,18 +516,18 @@ const GroupChats = () => {
         let action = "";
 
         if (isPinnedForAll) {
-            if (!window.confirm("Открепить сообщение для всех?")) return;
+            if (!await confirmDialog("Открепить сообщение для всех?")) return;
             action = "unpin";
         } else if (isPinnedForSelf) {
             action = "unpin-self";
         } else {
-            const mode = window.prompt("Как закрепить сообщение?\n1 - только для себя\n2 - для всех", "1");
+            const mode = await promptDialog("Как закрепить сообщение?\n1 - только для себя\n2 - для всех", "1");
             if (mode === null) return;
 
             if (mode.trim() === "1") {
                 action = "pin-self";
             } else if (mode.trim() === "2") {
-                if (!window.confirm("Вы уверены, что хотите закрепить сообщение для всех?")) return;
+                if (!await confirmDialog("Вы уверены, что хотите закрепить сообщение для всех?")) return;
                 action = "pin";
             } else {
                 toast.error("Выберите вариант 1 или 2");
@@ -559,7 +563,7 @@ const GroupChats = () => {
     };
 
     const handleDeleteGroupChat = async () => {
-        if (!selectedChat || !window.confirm("Вы уверены, что хотите удалить группу для всех участников?")) return;
+        if (!selectedChat || !await confirmDialog("Вы уверены, что хотите удалить группу для всех участников?")) return;
         const token = localStorage.getItem("token");
         if (!token) return;
 
@@ -577,7 +581,7 @@ const GroupChats = () => {
     };
 
     const handleLeaveGroupChat = async () => {
-        if (!selectedChat || !window.confirm("Вы уверены, что хотите покинуть эту группу?")) return;
+        if (!selectedChat || !await confirmDialog("Вы уверены, что хотите покинуть эту группу?")) return;
         const token = localStorage.getItem("token");
         if (!token) return;
 
@@ -595,7 +599,7 @@ const GroupChats = () => {
     };
 
     const handleKickMember = async (memberId: number) => {
-        if (!selectedChat || !window.confirm("Исключить участника из группы?")) return;
+        if (!selectedChat || !await confirmDialog("Исключить участника из группы?")) return;
         const token = localStorage.getItem("token");
         if (!token) return;
 
@@ -667,6 +671,10 @@ const GroupChats = () => {
 
         socket.onmessage = (event) => {
             const notification = JSON.parse(event.data);
+            if(notification.type==="CHAT_RECEIPTS_CHANGED") window.dispatchEvent(new CustomEvent("sb-chat-receipts",{detail:notification.data}));
+            if(notification.type==="CHAT_REACTIONS_CHANGED") window.dispatchEvent(new CustomEvent("sb-chat-reactions",{detail:notification.data}));
+            if(notification.type==="CHAT_MESSAGE_EDITED" && notification.data.scope==="group" && Number(notification.data.chatId)===Number(chatId)) {const m=notification.data.message;setMessages(prev=>prev.map(x=>x.id===m.id?{...x,...m}:x));setTranslatedMessages(prev=>{const next={...prev};delete next[m.id];return next;});}
+
 
             if (notification.type === 'ONLINE_USERS' || notification.type === 'USER_PRESENCE') {
                 const userIds = notification.data.userIds || [];
@@ -1379,7 +1387,7 @@ const GroupChats = () => {
 
                                                 <div className="flex items-center justify-between mt-1">
                                                     <span className={`text-xs md:text-[13px] ${!expression && msg.user_id === currentUser?.id ? 'text-white/70' : 'text-gray-500 dark:text-gray-400'}`}>
-                                                        {formatDate(msg.created_at)}
+                                                        {formatDate(msg.created_at)}{msg.user_id === currentUser?.id && !msg.is_deleted && <ReceiptMark receipt={receipts[msg.id]} />}
                                                     </span>
 
                                                     <div className="flex items-center gap-2 ml-2">

@@ -9,12 +9,13 @@ const registerChatActions=({app,db,verifyToken,notifyClients,getChatParticipants
  const ensure=()=>{if(!schema){schema=(async()=>{
   await ensureReplySchema(db);
   for(const table of ['messages','group_chat_messages']){
-   for(const [col,def] of [['forward_author','VARCHAR(255) NULL'],['sticker_id','BIGINT UNSIGNED NULL']]){
+   for(const [col,def] of [['forward_author','VARCHAR(255) NULL'],['edited_at','DATETIME NULL'],['sticker_id','BIGINT UNSIGNED NULL']]){
     const [rows]=await db.query('SHOW COLUMNS FROM '+table+' LIKE ?',[col]);
     if(!rows.length)try{await db.query('ALTER TABLE '+table+' ADD COLUMN '+col+' '+def);}catch(e){if(e.code!=='ER_DUP_FIELDNAME')throw e;}
    }
   }
   await db.query("CREATE TABLE IF NOT EXISTS chat_custom_reactions (id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY, owner_id BIGINT UNSIGNED NOT NULL, name VARCHAR(60) NOT NULL, pack_name VARCHAR(80) NOT NULL, mime VARCHAR(32) NOT NULL, image MEDIUMBLOB NOT NULL, visibility VARCHAR(16) NOT NULL DEFAULT 'private', group_id BIGINT UNSIGNED NULL, active BOOLEAN NOT NULL DEFAULT TRUE, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP, KEY(owner_id), KEY(group_id)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+  await db.query("CREATE TABLE IF NOT EXISTS chat_message_receipts (scope VARCHAR(8) CHARACTER SET ascii NOT NULL, chat_id BIGINT UNSIGNED NOT NULL, message_id BIGINT UNSIGNED NOT NULL, user_id BIGINT UNSIGNED NOT NULL, delivered_at DATETIME NOT NULL, read_at DATETIME NULL, PRIMARY KEY(scope,chat_id,message_id,user_id), KEY(scope,chat_id,message_id)) ENGINE=InnoDB");
   await db.query("CREATE TABLE IF NOT EXISTS chat_message_reactions (scope VARCHAR(8) CHARACTER SET ascii NOT NULL, chat_id BIGINT UNSIGNED NOT NULL, message_id BIGINT UNSIGNED NOT NULL, user_id BIGINT UNSIGNED NOT NULL, reaction_key VARCHAR(100) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY(scope,chat_id,message_id,user_id,reaction_key), KEY(scope,chat_id,message_id)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
  })();schema.catch(()=>{schema=null;});}return schema;};
  const access=async(scope,chatId,userId,write=false)=>{
@@ -26,7 +27,34 @@ const registerChatActions=({app,db,verifyToken,notifyClients,getChatParticipants
  };
  const visible=async(scope,chatId,userId,id)=>{if(await validateChatReply(db,scope,chatId,userId,id)===false)throw fail(404,'Сообщение недоступно');};
  const route=fn=>async(req,res)=>{try{await ensure();await fn(req,res,positive(req.user.id));}catch(e){if(!e.status)console.error('Chat actions:',e);res.status(e.status||500).json({message:e.status?e.message:'Ошибка операции с сообщением'});}};
- const sendEvent=(type,data,ids)=>notifyClients({type,data:{...data,recipientIds:ids}});
+ const sendEvent=(type,data,ids)=>{if(ids.length)notifyClients({type,data:{...data,recipientIds:ids}});};
+ app.post('/chat-actions/edit',verifyToken,route(async(req,res,uid)=>{
+  const {scope,chatId,messageId,message}=req.body||{},cid=positive(chatId),mid=positive(messageId),info=scopeInfo(scope);
+  if(typeof message!=='string'||message.length>20000)throw fail(400,'Некорректный текст');
+  const recipients=await access(scope,cid,uid,true);await visible(scope,cid,uid,mid);
+  const [rows]=await db.query('SELECT user_id,media,sticker_id FROM '+info.table+' WHERE id=? AND '+info.col+'=?',[mid,cid]);const m=rows[0];
+  if(!m||Number(m.user_id)!==uid||m.sticker_id)throw fail(403,'Можно редактировать только свои сообщения');
+  if(!message.trim()&&!m.media)throw fail(400,'Введите текст');
+  await db.query('UPDATE '+info.table+' SET message=?,edited_at=NOW() WHERE id=? AND '+info.col+'=? AND user_id=? AND COALESCE(is_deleted,0)=0',[message.trim(),mid,cid,uid]);
+  const [out]=await db.query('SELECT m.*,u.username,u.avatar FROM '+info.table+' m JOIN users u ON u.id=m.user_id WHERE m.id=?',[mid]);if(!out.length)throw fail(404,'Сообщение удалено');
+  sendEvent('CHAT_MESSAGE_EDITED',{scope,chatId:cid,message:out[0]},recipients);res.json(out[0]);
+ }));
+ app.post('/chat-actions/receipts/ack',verifyToken,route(async(req,res,uid)=>{
+  const {scope,chatId,messageIds,read}=req.body||{},cid=positive(chatId),info=scopeInfo(scope);
+  if(!Array.isArray(messageIds)||messageIds.length>200||typeof read!=='boolean')throw fail(400,'Некорректное подтверждение');
+  const recipients=await access(scope,cid,uid);
+  const ids=[...new Set(messageIds.map(positive))];if(!ids.length)return res.json({ok:true});
+  const clear=scope==='personal'?'chat_clears':'group_chat_clears';
+  const [rows]=await db.query('SELECT m.id,m.user_id FROM '+info.table+' m LEFT JOIN '+clear+' cc ON cc.'+info.col+'=m.'+info.col+' AND cc.user_id=? WHERE m.'+info.col+'=? AND m.id IN (?) AND m.user_id<>? AND COALESCE(m.is_deleted,0)=0 AND (cc.cleared_at IS NULL OR m.created_at>cc.cleared_at)',[uid,cid,ids,uid]);
+  if(rows.length){const now=new Date();await db.query('INSERT INTO chat_message_receipts (scope,chat_id,message_id,user_id,delivered_at,read_at) VALUES ? ON DUPLICATE KEY UPDATE read_at=COALESCE(read_at,VALUES(read_at))',[rows.map(m=>[scope,cid,m.id,uid,now,read?now:null])]);sendEvent('CHAT_RECEIPTS_CHANGED',{scope,chatId:cid},[...new Set(rows.map(m=>Number(m.user_id)))].filter(id=>recipients.includes(id)));}
+  res.json({ok:true});
+ }));
+ app.post('/chat-actions/receipts/list',verifyToken,route(async(req,res,uid)=>{
+  const {scope,chatId,messageIds}=req.body||{},cid=positive(chatId),info=scopeInfo(scope);await access(scope,cid,uid);
+  if(!Array.isArray(messageIds)||messageIds.length>200)throw fail(400,'Некорректный список');
+  const ids=[...new Set(messageIds.map(positive))];if(!ids.length)return res.json({});
+  const [rows]=await db.query('SELECT r.message_id,r.read_at,u.username FROM chat_message_receipts r JOIN '+info.table+' m ON m.id=r.message_id AND m.'+info.col+'=r.chat_id JOIN users u ON u.id=r.user_id WHERE r.scope=? AND r.chat_id=? AND m.user_id=? AND m.id IN (?)',[scope,cid,uid,ids]);const out={};for(const row of rows){const o=out[row.message_id]||={delivered:[],read:[]};o.delivered.push(row.username);if(row.read_at)o.read.push(row.username);}res.json(out);
+ }));
  app.get('/chat-actions/destinations',verifyToken,route(async(req,res,uid)=>{
   const [p]=await db.query("SELECT c.id, u.username AS name FROM chats c JOIN users u ON u.id=IF(c.user_id_1=?,c.user_id_2,c.user_id_1) WHERE c.user_id_1=? OR c.user_id_2=?",[uid,uid,uid]);
   const [g]=await db.query('SELECT gc.id,gc.name FROM group_chats gc JOIN group_chat_members m ON m.group_chat_id=gc.id WHERE m.user_id=?',[uid]);
