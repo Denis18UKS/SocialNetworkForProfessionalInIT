@@ -1,3 +1,5 @@
+// GITUS_GUEST_PROFILE_FIX_V2
+import { Navigate } from "react-router-dom";
 import React, { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { ArrowLeft, AtSign, Code, Github, Gitlab, Loader2, Lock, Mail, User } from "lucide-react";
@@ -12,7 +14,7 @@ import { useToast } from "@/hooks/use-toast";
 
 const normalizeUserTag = (value: string) => value.trim().replace(/^@+/, "").toLowerCase();
 
-const EditProfile = () => {
+const EditProfileForm = () => {
   const [avatar, setAvatar] = useState<File | null>(null);
   const [currentAvatar, setCurrentAvatar] = useState("");
   const [email, setEmail] = useState("");
@@ -54,7 +56,7 @@ const EditProfile = () => {
         setUserTag(user.user_tag ? `@${user.user_tag}` : "");
         setGithubUsername(user.github_username || "");
         setGitlabUsername(user.gitlab_username || "");
-        setSkills(user.skills || "");
+        setSkills((user.skills||"").split(/[,;\n]+/).map((x:string)=>x.trim()).filter((x:string)=>x&&!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(x)).join(", "));
         setCurrentAvatar(user.avatar || "");
       } catch (err) {
         setError(err instanceof Error ? err.message : "Ошибка при загрузке профиля");
@@ -268,7 +270,7 @@ const EditProfile = () => {
                       <Code className="h-5 w-5 text-[#6E59A5]" />
                       Навыки
                     </Label>
-                    <Input value={skills} onChange={(event) => setSkills(event.target.value)} placeholder="Введите навыки через запятую" />
+                    <Input name="profile-skills" autoComplete="off" value={skills} onChange={(event) => setSkills(event.target.value)} placeholder="Введите навыки через запятую" />
                     <div className="mt-2 flex flex-wrap gap-2">
                       {skills
                         .split(",")
@@ -347,4 +349,4 @@ const EditProfile = () => {
   );
 };
 
-export default EditProfile;
+export default function EditProfile(){return localStorage.getItem("role")==="guest"?<Navigate to="/profile" replace/>:<EditProfileForm/>;}
