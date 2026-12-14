@@ -13,4 +13,11 @@ replace('cinema.html','  <script src="cinema.js"></script>','  <script src="cine
 fs.writeFileSync(path.join(out,'cinema-bridge.js'),"if(window.parent===window||!window.parent.socialBirdAdmin){document.body.textContent='Откройте библиотеку из админки.';throw Error('Нет административной сессии');}Object.defineProperty(window,'socialBirdAdmin',{value:window.parent.socialBirdAdmin,writable:false});\n");
 replace('app.js','Отдельная защищённая desktop-панель администратора. Пароль и токены не сохраняются в renderer/localStorage.','Защищённая веб-панель администратора. Для доступа подтвердите вход по электронной почте. Административный токен хранится только до завершения сессии.');
 fs.appendFileSync(path.join(out,'styles.css'),'\n.web-cinema-overlay{position:fixed;inset:0;z-index:1100;display:flex;flex-direction:column;background:#080d19}.web-cinema-close{margin:8px;align-self:flex-start}.web-cinema-overlay iframe{width:100%;flex:1;min-height:0;border:0}@media(max-width:720px){.shell{flex-direction:column}.sidebar{width:100%;padding:12px;gap:8px}.nav{grid-template-columns:repeat(2,minmax(0,1fr))}.main{padding:12px}.toolbar{flex-wrap:wrap}.audit-item{grid-template-columns:1fr}.cinema-launch{bottom:8px;right:8px}}\n');
+// GITUS_ADMIN_UPLOAD_V2: keep the normalized renderer's existing processing-stage messages.
+const cinemaPath=path.join(out,'cinema.js');
+let cinema=fs.readFileSync(cinemaPath,'utf8');
+const progressAnchor='  label.textContent = state.upload.message || ';
+if(!cinema.includes(progressAnchor))throw Error('Missing normalized progress label');
+cinema=cinema.replace(progressAnchor,'  if(!state.upload.message && state.upload.speedBytesPerSecond > 0){const seconds=Math.ceil(state.upload.etaSeconds||0);const eta=seconds>=3600?Math.floor(seconds/3600)+" ч "+Math.ceil(seconds%3600/60)+" мин":Math.ceil(seconds/60)+" мин";label.textContent=state.upload.name+" — "+formatBytes(state.upload.loaded)+" / "+formatBytes(state.upload.total)+" · "+formatBytes(state.upload.speedBytesPerSecond)+"/с · осталось ~"+eta+(state.upload.resumed?" · продолжение":"");return;}\n'+progressAnchor);
+fs.writeFileSync(cinemaPath,cinema);
 console.log('Complete web admin renderer generated from desktop sources');
