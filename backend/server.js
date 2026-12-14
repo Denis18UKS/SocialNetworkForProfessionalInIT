@@ -172,7 +172,7 @@ let deliverPendingCallSignals = async () => {};
 wss.on('connection', (ws) => {
     console.log('WebSocket client connected');
 
-    ws.on('message', (message) => {
+    ws.on('message', async (message) => {
         try {
             const payload = JSON.parse(message);
             // NATIVE_ANDROID: notification-only-auth
@@ -180,6 +180,7 @@ wss.on('connection', (ws) => {
             // become an interactive presence socket and never consumes WebRTC replay.
             if (payload.type === 'AUTH_NATIVE' && payload.token) {
                 const decoded = jwt.verify(payload.token, process.env.JWT_SECRET);
+                if(decoded.scope==="platform-guest"){if(!await platformGuests.active(decoded)){ws.close(4003,"Guest access ended");return;}ws.platformGuest=decoded;}else if(ws.platformGuest){ws.close(4003,"Reconnect required");return;}
                 ws.userId = Number(decoded.id);
                 ws.clientRole = 'android-native';
                 ws.nativeNotificationSocket = true;
@@ -189,6 +190,7 @@ wss.on('connection', (ws) => {
 
             if (payload.type === 'AUTH' && payload.token) {
                 const decoded = jwt.verify(payload.token, process.env.JWT_SECRET);
+                if(decoded.scope==="platform-guest"){if(!await platformGuests.active(decoded)){ws.close(4003,"Guest access ended");return;}ws.platformGuest=decoded;}else if(ws.platformGuest){ws.close(4003,"Reconnect required");return;}
                 // NATIVE_ANDROID: role-aware-web-auth
                 ws.clientRole = String(payload.clientRole || 'generic');
                 addOnlineSocket(decoded.id, ws);
@@ -205,6 +207,7 @@ wss.on('connection', (ws) => {
                 return;
             }
 
+            if (payload.type?.startsWith("CALL_") && ws.platformGuest) return;
             if (payload.type?.startsWith('CALL_') && ws.userId) {
                 const targetIds = Array.isArray(payload.targetIds)
                     ? payload.targetIds.map(Number).filter(Boolean)
@@ -441,6 +444,11 @@ const db = mysql.createPool({
     queueLimit: 0,
     charset: 'utf8mb4',
 });
+// GITUS_PLATFORM_GUESTS_V1
+const platformGuests=require("./platform-guests.cjs").createPlatformGuests({app,db,bcrypt,transporter,axios,wss});
+app.use(platformGuests.gate);
+platformGuests.routes();
+
 
 const addColumnIfMissing = async (table, column, definition) => {
     try {
@@ -1154,6 +1162,7 @@ app.post('/login', async (req, res) => {
             return res.status(403).json({ message: 'Ваш аккаунт заблокирован!' });
         }
 
+        if(await platformGuests.isGuestAccount(users[0].id))return res.status(403).json({message:'Временный аккаунт: используйте гостевую сессию.'});
         const validPassword = await bcrypt.compare(password, users[0].password);
         if (!validPassword) {
             return res.status(400).json({ message: 'Неверный пароль!' });
@@ -1221,7 +1230,7 @@ app.get("/users", async (req, res) => {
         const userId = decoded.id;
 
         const [users] = await db.query(
-            "SELECT id, username, user_tag, github_username, avatar, skills FROM users WHERE id != ? ",
+            "SELECT id, username, user_tag, github_username, avatar, skills FROM users WHERE id != ? AND NOT EXISTS (SELECT 1 FROM sb_guest_accounts g JOIN sb_guest_invites i ON i.id=g.invite_id WHERE g.user_id=users.id AND g.converted=0 AND (g.revoked=1 OR i.revoked=1 OR g.expires<=UNIX_TIMESTAMP() OR i.expires<=UNIX_TIMESTAMP() OR users.isBlocked='заблокирован')) ",
             [userId]
         );
         // APP_FIX: friendship-status-bidirectional
@@ -1353,6 +1362,8 @@ app.get('/profile', verifyToken, async (req, res) => {
         }
 
         const profile = user[0];
+        const guestProfile=await platformGuests.profile(profile,req.user.id);
+        if(guestProfile){res.set("Cache-Control","private, no-store");return res.json(guestProfile);}
         const forceRefresh = req.query.refresh === '1' || req.query.refresh === 'true';
         if (forceRefresh) {
             await clearGithubDetailsCache(profile.id);
@@ -1531,6 +1542,8 @@ app.get('/users/:username', verifyToken, async (req, res) => {
         }
 
         const profile = user[0];
+        const guestProfile=await platformGuests.profile(profile,req.user.id);
+        if(guestProfile){res.set("Cache-Control","private, no-store");return res.json(guestProfile);}
         const forceRefresh = req.query.refresh === '1' || req.query.refresh === 'true';
         const githubRepositories = await getRepositoriesForUser(profile.id, 'github', profile.github_username, { forceRefresh });
         const gitlabRepositories = await getRepositoriesForUser(profile.id, 'gitlab', profile.gitlab_username || profile.github_username, { forceRefresh });
