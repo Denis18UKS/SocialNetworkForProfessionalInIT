@@ -31,20 +31,23 @@ for(const f of [p,v]){
  let s=read(f);
  if(!s.includes('GITUS_PLATFORM_GUEST_PROFILE_V1')){
   s='// GITUS_PLATFORM_GUEST_PROFILE_V1\n'+s;
-  s=replace(s,'interface Repository {','interface Repository {\n  guestPreview?: boolean;');
-  s=replace(s,'interface User {','interface User {\n  guest?: boolean;\n  guest_github_username?: string|null;');
+  if(!s.includes('guestPreview?: boolean;'))s=replace(s,'interface Repository {','interface Repository {\n  guestPreview?: boolean;');
+  if(!s.includes('guest?: boolean;'))s=replace(s,'interface User {','interface User {\n  guest?: boolean;');
+  if(!s.includes('guest_github_username?: string|null;'))s=replace(s,'interface User {','interface User {\n  guest_github_username?: string|null;');
   s=s.replace('{provider === "github" && (','{provider === "github" && !repo.guestPreview && (');
   const title='<CardTitle className="text-2xl">{user.username}</CardTitle>';
   s=replace(s,title,title+'\n                  {user.guest&&<p className="text-xs text-muted-foreground">Временный гость{user.guest_github_username?" · GitHub: "+user.guest_github_username+" (не подтверждён)":""}</p>}');
   if(f===p){
    s=replace(s,'import React, { useState, useEffect } from "react";','import React, { useState, useEffect } from "react";\nimport { Link } from "react-router-dom";');
    s=replace(s,'{user.guest&&<p','{user.guest&&<Link className="text-sm text-primary underline" to="/guest/account">Управление гостевой сессией / регистрация</Link>}\n                  {user.guest&&<p');
+   if(!s.includes('GITUS_REPOSITORY_LIST_UI_V2')){
    const btn='<Button type="button" size="sm" variant="outline" className="gap-2" disabled={visibilityBusy||!repo.externalId}';
    if(!s.includes(btn))throw Error('Repository visibility update missing in owner profile');
    s=s.replace(btn,'{!repo.guestPreview&&'+btn);
    s=replace(s,'{repo.hidden?"Показать":"Скрыть"}</Button>','{repo.hidden?"Показать":"Скрыть"}</Button>}');
    s=s.replace('<span className={"mt-1 inline-flex items-center gap-1 rounded-full px-2 py-1 text-xs "+(repo.hidden?', '{!repo.guestPreview&&<span className={"mt-1 inline-flex items-center gap-1 rounded-full px-2 py-1 text-xs "+(repo.hidden?');
    s=replace(s,'{repo.hidden?"Скрыт в SocialBird":"Публичный в SocialBird"}</span>','{repo.hidden?"Скрыт в SocialBird":"Публичный в SocialBird"}</span>}');
+   }
   }
  }
  out.set(f,s);
