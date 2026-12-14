@@ -58,6 +58,8 @@ jobs:
           node deploy/apply-gitus-chat-layout.mjs
           node deploy/apply-gitus-chat-receipts.mjs
           node deploy/apply-gitus-chat-actions-ui.mjs
+          node deploy/apply-gitus-chat-compact.mjs
+          node deploy/test-gitus-chat-compact.mjs
           node deploy/apply-gitus-chat-dialog-host.mjs
           node deploy/apply-gitus-social-dialogs.mjs
           node deploy/apply-gitus-cparty-sound.mjs

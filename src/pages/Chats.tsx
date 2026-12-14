@@ -1,3 +1,4 @@
+// GITUS_CHAT_COMPACT_V1
 import { useChatActions } from "@/components/ChatActions";
 // GITUS_CHAT_ACTIONS_UI_V1
 import { confirmDialog,promptDialog } from "@/lib/dialogs";
@@ -1128,7 +1129,7 @@ const Chats = () => {
                                 ref={messagesContainerRef}
                                 className="min-h-0 flex-1 overflow-y-auto bg-gray-50 p-2 overscroll-contain dark:bg-gray-900/50 sm:p-4"
                             >
-                                <div className="mx-auto w-full min-w-0 max-w-5xl space-y-4 overflow-x-hidden">
+                                <div className="mx-auto w-full min-w-0 max-w-5xl space-y-2 overflow-x-hidden">
                                     {messages.map((msg) => { const expression = isExpressionMessage(msg); return (
                                         <motion.div
                                             key={msg.id}
@@ -1143,7 +1144,7 @@ const Chats = () => {
                                         >
                                             {actions.selection.length>0 && !msg.is_deleted && <input type="checkbox" aria-label="Выбрать сообщение" className="mx-2 self-center" checked={actions.selection.includes(msg.id)} onChange={()=>actions.toggle(msg.id)} />}
                                             <div
-                                                className={`min-w-0 max-w-[88%] overflow-hidden break-words rounded-lg p-2.5 sm:max-w-[80%] sm:p-4 ${expression ? 'bg-transparent text-foreground shadow-none !p-1' : msg.user_id === currentUser?.id
+                                                className={`min-w-0 max-w-[88%] overflow-hidden break-words rounded-xl px-2.5 py-1.5 sm:max-w-[80%] sm:px-3 sm:py-2 ${expression ? 'bg-transparent text-foreground shadow-none !p-1' : msg.user_id === currentUser?.id
                                                     ? 'bg-[#6E59A5] text-white rounded-tr-none'
                                                     : 'bg-white dark:bg-gray-800 text-gray-900 dark:text-white rounded-tl-none shadow-sm'}`}
                                             >
@@ -1157,7 +1158,7 @@ const Chats = () => {
                                                 {msg.reply_to_id ? <ReplyQuote message={messages.find(item => Number(item.id) === Number(msg.reply_to_id))} onJump={() => scrollToMessage(Number(msg.reply_to_id))} /> : null}
                                                 {msg.sticker_id && !msg.is_deleted ? <StickerBubble stickerId={Number(msg.sticker_id)} /> : null}
                                                 {(!msg.sticker_id || msg.is_deleted) && msg.message && (!isVoiceMessage(msg) || revealedVoiceTextIds[msg.id]) && (
-                                                    <div className="space-y-1 text-[14px] leading-relaxed md:text-[17px]">
+                                                    <div className="space-y-1 text-[14px] leading-snug md:text-[16px]">
                                                         <ChatMessageText text={expression ? msg.message : translatedMessages[msg.id] || msg.message} largeEmoji={expression && !msg.sticker_id} />
                                                         {!expression && messageTranscriptions[msg.id] && (
                                                             <div className="text-xs opacity-80">Как читать: {messageTranscriptions[msg.id]}</div>
@@ -1297,37 +1298,11 @@ const Chats = () => {
                                                     <div className="mt-2 text-xs font-medium opacity-80">{getPinLabel(msg)}</div>
                                                 ) : null}
 
-                                                <div className="flex items-center justify-between mt-1">
-                                                    <span className={`text-xs md:text-[13px] ${!expression && msg.user_id === currentUser?.id ? 'text-white/70' : 'text-gray-500 dark:text-gray-400'}`}>
-                                                        {msg.edited_at && !msg.is_deleted ? "изм. " : ""}{formatDate(msg.created_at)}{msg.user_id === currentUser?.id && !msg.is_deleted && <ReceiptMark receipt={receipts[msg.id]} />}
+                                                <div className="mt-0.5 flex flex-wrap items-center justify-end gap-1 text-[11px] leading-4 select-none" title={formatDate(msg.created_at)}>
+                                                    <span className={!expression && msg.user_id === currentUser?.id ? 'text-white/75' : 'text-gray-500 dark:text-gray-400'}>
+                                                        {msg.edited_at && !msg.is_deleted ? "изм. " : ""}{format(new Date(msg.created_at), "HH:mm")}
                                                     </span>
-
-                                                    <div className="flex items-center gap-2 ml-2">
-                                                        {!msg.is_deleted && actions.menuButton(msg)}
-                                                        <button
-                                                            onClick={(e) => {
-                                                                e.stopPropagation();
-                                                                handleTogglePinMessage(msg);
-                                                            }}
-                                                            className={`text-xs md:text-[13px] ${!expression && msg.user_id === currentUser?.id ? 'text-white/70 hover:text-white' : 'text-gray-500 hover:text-gray-900 dark:text-gray-400 dark:hover:text-white'}`}
-                                                            title={isMessagePinned(msg) ? "Открепить" : "Закрепить"}
-                                                        >
-                                                            {isMessagePinned(msg) ? <PinOff className="w-3 h-3" /> : <Pin className="w-3 h-3" />}
-                                                        </button>
-                                                        {msg.user_id === currentUser?.id && (
-                                                            <button
-                                                                onClick={(e) => {
-                                                                    e.stopPropagation();
-                                                                    setMessageToDelete(msg);
-                                                                    setShowDeleteOptions(true);
-                                                                }}
-                                                                className={`text-xs md:text-[13px] ${!expression && msg.user_id === currentUser?.id ? 'text-white/70 hover:text-white' : 'text-gray-500 hover:text-red-500 dark:text-gray-400'} hover:text-red-500`}
-                                                                title="Удалить сообщение"
-                                                            >
-                                                                <Trash2 className="w-3 h-3" />
-                                                            </button>
-                                                        )}
-                                                    </div>
+                                                    {msg.user_id === currentUser?.id && !msg.is_deleted && <ReceiptMark receipt={receipts[msg.id]} />}
                                                 </div>
                                             </div>
                                         </motion.div>

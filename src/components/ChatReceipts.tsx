@@ -23,5 +23,5 @@ export function useChatReceipts(scope:Scope,chatId:number,userId:number|undefine
 export function ReceiptMark({receipt}:{receipt?:Receipt}){
  const state=receipt?.read.length?2:receipt?.delivered.length?1:0;
  const label=state===2?"Прочитано: "+receipt!.read.join(", "):state===1?"Доставлено: "+receipt!.delivered.join(", "):"Отправлено";
- return <span tabIndex={0} role="img" aria-label={label} title={label} className={"inline-flex shrink-0 align-middle ml-1 "+(state===2?"text-teal-300 dark:text-teal-300":"opacity-80")}><svg width="26" height="17" viewBox="0 0 30 20" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M3 10 L8 15 L19 4"/>{state>0&&<path d="M13 13 L16 16 L27 5"/>}{state===2&&<path d="M25 0 L26 2 L28 3 L26 4 L25 6 L24 4 L22 3 L24 2 Z" stroke="none" fill="currentColor"/>}</svg></span>;
+ return <span tabIndex={0} role="img" aria-label={label} title={label} className={"inline-flex shrink-0 items-center "+(state===2?"text-[#72e8d0] dark:text-[#72e8d0]":"opacity-80")}><svg width="17" height="13" viewBox="0 0 20 15" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">{state===0?<path d="M4 8l3.5 3.5L15 4"/>:<><path d="M1.5 8l3.5 3.5L12.5 4"/><path d="M8 9.5l2 2L17.5 4"/></>}</svg></span>;
 }
