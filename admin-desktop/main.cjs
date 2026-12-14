@@ -384,3 +384,16 @@ app.on('window-all-closed', () => {
 app.on('activate', () => {
   if (BrowserWindow.getAllWindows().length === 0) createWindow();
 });
+
+/* GITUS_GUEST_HISTORY_V1: privileged methods, restricted to desktop session. */
+ipcMain.handle('admin:guest-history-list',()=>request('/admin/desktop/guest-history',{token:requireDesktopSession()}));
+for(const [action,path] of [['create','create'],['preview','preview'],['consent','consent'],['restore','restore']]){
+ ipcMain.handle('admin:guest-history-'+action,(_e,body)=>request('/admin/desktop/guest-history/'+path,{method:'POST',token:requireDesktopSession(),body,timeoutMs:120000}));
+}
+ipcMain.handle('admin:guest-history-export',async(_e,archiveId)=>{
+ if(!/^[a-f0-9-]{36}$/.test(String(archiveId)))throw Error('Некорректный архив');
+ const data=await request('/admin/desktop/guest-history/'+archiveId+'/export',{token:requireDesktopSession(),timeoutMs:60000});
+ const out=await dialog.showSaveDialog({defaultPath:'socialbird-guest-'+archiveId+'.json',filters:[{name:'SocialBird history',extensions:['json']}]});
+ if(out.canceled||!out.filePath)return {cancelled:true};
+ await fs.promises.writeFile(out.filePath,JSON.stringify(data),{mode:0o600});return {ok:true};
+});
