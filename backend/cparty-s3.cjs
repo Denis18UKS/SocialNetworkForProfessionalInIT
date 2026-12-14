@@ -8,6 +8,8 @@ const PREFIX='socialbird/cparty/v2/', URL_PREFIX='/cinema/cparty/media/';
 const CHUNK=8*1024*1024,MAX=16*1024*1024*1024;
 const loaders=[require,createRequire('/usr/local/lib/socialbird-video/package.json'),createRequire('/opt/socialbird/current/backend/package.json'),createRequire('/opt/socialbird-video/sdk/package.json'),createRequire('/opt/socialbird-video/package.json'),createRequire('/usr/local/lib/socialbird-video/sdk/package.json')];
 const load=name=>{for(const r of loaders){try{return r(name);}catch{}}return null;};
+const cached=Object.keys(require.cache||{}).find(p=>p.includes('/@aws-sdk/client-s3/')&&p.endsWith('/index.js'));
+if(cached)loaders.unshift(createRequire(cached));
 const sdk=load('@aws-sdk/client-s3')||{};
 const signer=load('@aws-sdk/s3-request-presigner')?.getSignedUrl;
 const command=(name,params)=>{const C=store[name+'Command']||sdk[name+'Command'];if(typeof C!=='function')throw Error('Missing S3 command '+name);return new C(params);};
@@ -39,7 +41,7 @@ function registerUploads({app,db,auth,userId,admin=false}){
  const raw=express.raw({type:'application/octet-stream',limit:CHUNK+1024});
  const wrap=fn=>async(req,res)=>{try{
   await schema(db);res.set('Cache-Control','private, no-store');const uid=Number(userId(req));if(!Number.isSafeInteger(uid)||uid<1||req.user?.scope==='platform-guest'||req.platformGuest)fail(403,'Загрузка доступна зарегистрированным пользователям.');
-  const [[u]]=await db.query('SELECT id,role,isBlocked FROM users WHERE id=?',[uid]);if(!u||u.isBlocked==='заблокирован'||admin&&u.role!=='admin')fail(403,'Доступ отозван.');
+  const [[u]]=await db.query('SELECT id,role,isBlocked FROM users WHERE id=?',[uid]);if(!u||u.isBlocked==='заблокирован'||admin&&u.role!=='admin'||!admin&&req.user?.scope==='admin-desktop')fail(403,'Доступ отозван.');
   await fn(req,res,uid,u);
  }catch(e){if(!e.status)console.error('CParty S3:',e.name,e.code||'');if(!res.headersSent)res.status(e.status||503).json({message:e.status?e.message:'ООХ временно недоступно. Повторите попытку.'});else res.destroy();}};
  app.post(root,auth,wrap(async(req,res,uid)=>{
@@ -120,8 +122,9 @@ async function serveMedia(req,res,db,mediaUrl){
  if(range&&!/^bytes=\d*-\d*$/.test(range)){res.status(416).set('Content-Range','bytes */'+row.bytes).end();return true;}
  try{
   const object=await send('GetObject',{Key:row.object_key,...(range?{Range:range}:{})});
+  res.once('close',()=>object.Body?.destroy?.());
   res.status(object.ContentRange?206:200);res.set('Accept-Ranges','bytes');res.set('Content-Type',object.ContentType||row.mime);if(object.ContentLength!==undefined)res.set('Content-Length',String(object.ContentLength));if(object.ContentRange)res.set('Content-Range',object.ContentRange);
   await pipeline(object.Body,res);return true;
  }catch(e){if(!res.headersSent)res.status(e.$metadata?.httpStatusCode===416?416:503).end();else res.destroy();return true;}
 }
-module.exports={registerUploads,ownsUrl,serveMedia,schema,send,assertStore,valid,expected,mimeOf,PREFIX,URL_PREFIX,CHUNK};
+module.exports={registerUploads,ownsUrl,serveMedia,schema,send,assertStore,valid,expected,mimeOf,PREFIX,URL_PREFIX,CHUNK,directAvailable:Boolean(signer)};
