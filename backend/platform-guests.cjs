@@ -106,8 +106,8 @@ function createPlatformGuests({app,db,bcrypt,transporter,axios,wss}){
    if(method==='POST'&&path==='/add-friend'){if(!id(req.body?.friendId)||Number(req.body.friendId)===uid)fail(400,'Некорректный пользователь.');await rate(uid,'friends',86400,limits.friendsPerDay);return next();}
    if(method==='PATCH'&&/^\/friend-requests\/(?:accept|reject)\/\d+$/.test(path)){await rate(uid,'friend-actions',86400,20);return next();}
    // GITUS_COMMUNITY_ACTIONS_V1
-   if(method==='DELETE'&&(/^\/friends\/\d+$/.test(path)||/^\/friend-requests\/cancel\/\d+$/.test(path))){await rate(uid,'friend-actions',86400,20);return next();}
-   if(method==='DELETE'&&(/^\/forums\/\d+\/answers\/\d+$/.test(path)||/^\/answers\/\d+\/comments\/\d+$/.test(path))){await rate(uid,'forum-deletions',86400,30);return next();}
+   if(method==='DELETE'&&(/^\/friends\/\d+$/.test(path)||/^\/friend-requests\/cancel\/\d+$/.test(path))){return next();}
+   if(method==='DELETE'&&(/^\/forums\/\d+\/answers\/\d+$/.test(path)||/^\/answers\/\d+\/comments\/\d+$/.test(path))){return next();}
    if(method==='POST'&&(/^\/forums(?:\/\d+\/answers)?$/.test(path)||/^\/answers\/\d+\/comments$/.test(path))){await rate(uid,'forum',86400,limits.forumPerDay);if(JSON.stringify(req.body||{}).length>12000)fail(413,'Публикация слишком длинная.');return next();}
    if(method==='POST'&&path==='/livekit/calls'){
     const targets=req.body?.targetIds;
