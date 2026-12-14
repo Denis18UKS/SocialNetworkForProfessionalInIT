@@ -13,13 +13,14 @@
   const dropStore=key=>{try{sessionStorage.removeItem(key);}catch{}};
   const digest=async data=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',data)),b=>b.toString(16).padStart(2,'0')).join('');
   const siteBinding=token=>digest(new TextEncoder().encode(token));
+  const subject=token=>{try{const p=token.split('.')[1].replace(/-/g,'+').replace(/_/g,'/');return Number(JSON.parse(atob(p)).id);}catch{return 0;}};
   const fileKey=async f=>{
     const span=65536,positions=[0,Math.max(0,Math.floor(f.size/2)-span/2),Math.max(0,f.size-span)];
     const samples=await Promise.all(positions.map(async p=>digest(await f.slice(p,p+span).arrayBuffer())));
     return digest(new TextEncoder().encode(JSON.stringify([f.name,f.size,f.lastModified,...samples])));
   };
   const uploadRecord=key=>readStore(UPLOADS,{})[key];
-  const saveUpload=(key,value)=>{const all=readStore(UPLOADS,{});if(value)all[key]=value;else delete all[key];writeStore(UPLOADS,all);};
+  const saveUpload=(key,value)=>{const all=readStore(UPLOADS,{});if(value){delete all[key];all[key]=value;}else delete all[key];const entries=Object.entries(all).slice(-20);writeStore(UPLOADS,Object.fromEntries(entries));};
   async function remember(){
     if(!adminToken||!loginUser)return;
     writeStore(SESSION,{token:adminToken,expires,binding:await siteBinding(loginUser)});
@@ -27,10 +28,10 @@
   async function restore(){
     const saved=readStore(SESSION,null),site=localStorage.getItem('token');
     if(!saved||!site||localStorage.getItem('role')!=='admin'||!Number.isFinite(saved.expires)||saved.expires<=Date.now()){dropStore(SESSION);return null;}
-    if(saved.binding!==await siteBinding(site)){dropStore(SESSION);dropStore(UPLOADS);return null;}
+    if(saved.binding!==await siteBinding(site)){dropStore(SESSION);return null;}
     try{
       const data=await request('/admin/desktop/session',{token:saved.token});
-      if(!data?.ok||!data.admin)throw Error('Сессия недействительна');
+      if(!data?.ok||!data.admin||Number(data.admin.id)!==subject(site)){dropStore(SESSION);throw Error('Сессия недействительна');}
       adminToken=saved.token;expires=saved.expires;loginUser=site;
       return {admin:data.admin,expiresInSeconds:Math.floor((expires-Date.now())/1000)};
     }catch(e){if(e.status===401||e.status===403)dropStore(SESSION);throw e;}
@@ -90,7 +91,7 @@
       const siteToken=localStorage.getItem('token');
       if(!siteToken||localStorage.getItem('role')!=='admin')throw Error('Войдите на сайт с аккаунтом администратора.');
       const data=await request('/login',{method:'POST',body:{emailOrUsername:String(credentials?.emailOrUsername||'').trim(),password:String(credentials?.password||'')}});
-      if(data?.user?.role!=='admin'||!data.token)throw Error('Требуется роль администратора.');
+      if(data?.user?.role!=='admin'||!data.token||!subject(siteToken)||subject(data.token)!==subject(siteToken))throw Error('Требуется роль администратора.');
       loginUser=siteToken;loginToken=data.token;return {user:data.user};
     },
     requestCode:()=>{if(!loginToken)throw Error('Сначала войдите.');return request('/admin/desktop/request-code',{method:'POST',token:loginToken,body:{}});},
@@ -140,14 +141,14 @@
       if(activeUploads)throw Error('Дождитесь завершения текущей загрузки.');
       activeUploads++;
       try{
-        const key=await fileKey(f),binding=await siteBinding(loginUser),root='/admin/desktop/cinema/uploads';
+        requireSession();const key=await fileKey(f),binding=String(subject(loginUser)),root='/admin/desktop/cinema/uploads';
         let saved=uploadRecord(key),started=null;
         if(saved?.binding===binding&&saved.uploadId){
           try{started=await admin(root+'/'+encodeURIComponent(saved.uploadId));}
           catch(e){if(e.status!==404&&e.status!==410)throw e;saveUpload(key,null);}
         }
         if(started?.result){
-          const result=await poll(started.result,f);files.delete(String(id));saveUpload(key,null);return result;
+          const result=await poll(started.result,f);return result;
         }
         if(!started){
           started=await admin(root,'POST',{fileName:f.name,fileSize:f.size,mimeType:f.type||'video/mp4'});
@@ -175,7 +176,7 @@
         const results=await Promise.allSettled(Array.from({length:Math.min(6,count)},worker));const failed=results.find(r=>r.status==='rejected');if(failed)throw failed.reason;
         notify({name:f.name,loaded:f.size,total:f.size,percent:96,phase:'assembly',message:'Файл передан. Сервер собирает видео…'});
         const completed=await request(base+'/complete',{method:'POST',body:{},token:requireSession(),timeout:900000});
-        const result=await poll(completed,f);files.delete(String(id));saveUpload(key,null);return result;
+        const result=await poll(completed,f);return result;
       }finally{activeUploads--;}
     },
     normalizeExistingCinemaVideo:async p=>poll(await admin('/admin/desktop/cinema/normalize-existing','POST',{mediaUrl:p.mediaUrl}),{name:p.name||'Видео',size:0}),
