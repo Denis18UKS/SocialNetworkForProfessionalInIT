@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "7713694552",
+    "project_id": "socialbird-7d5c2",
+    "storage_bucket": "socialbird-7d5c2.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:7713694552:android:a13bd62df9b384c529fb2d",
+        "android_client_info": {
+          "package_name": "io.itbird.socialbird"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyBQAbjhywlUK0fA4vIVj6q12emxd9PgcG8"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
