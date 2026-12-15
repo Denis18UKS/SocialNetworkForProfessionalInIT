@@ -66,7 +66,7 @@ chown -R "$APP_USER:$APP_USER" "$stage";chmod 755 "$stage"
 echo "[2/5] Apply patch and build frontend"
 run bash -c 'set -e;cd "$1";node deploy/apply-gitus-chat-reply.mjs;node deploy/apply-gitus-chat-layout.mjs;node deploy/apply-gitus-chat-receipts.mjs;node deploy/apply-gitus-chat-actions-ui.mjs;node deploy/apply-gitus-chat-compact.mjs;node deploy/apply-gitus-expression-library.mjs;node deploy/test-gitus-chat-compact.mjs;node deploy/apply-gitus-chat-dialog-host.mjs;node deploy/apply-gitus-social-dialogs.mjs;node deploy/apply-gitus-cparty-sound.mjs;node deploy/apply-gitus-guest-history.mjs;node deploy/test-gitus-guest-history.cjs;node deploy/apply-cinema-desktop-format-v1.mjs;node deploy/build-gitus-admin-console.mjs;node deploy/test-gitus-chat-reply.mjs;node deploy/test-gitus-chat-actions.cjs;bash deploy/install-chat-emoji-assets.sh; bash deploy/install-gitus-expression-library.sh; npm run build' _ "$stage"
 for f in "${back[@]}";do node --check "$stage/$f";done
-test -s "$stage/dist/admin-console/dialogs.js";test -s "$stage/dist/admin-console/guests.js";grep -Fq "getGuestHistory" "$stage/dist/admin-console/guests.js";test -s "$stage/dist/index.html";test -s "$stage/dist/emoji/twemoji/1f602.svg"
+grep -Fq "guest-removed" "$stage/dist/admin-console/browser-bridge.js";test -s "$stage/dist/admin-console/dialogs.js";test -s "$stage/dist/admin-console/guests.js";grep -Fq "getGuestHistory" "$stage/dist/admin-console/guests.js";test -s "$stage/dist/index.html";test -s "$stage/dist/emoji/twemoji/1f602.svg"
 # Preserve previously deployed APK and older hashed assets.
 if [[ -d "$APP/dist/assets" ]];then cp -an "$APP/dist/assets/." "$stage/dist/assets/";fi
 if [[ -d "$APP/dist/downloads" ]];then mkdir -p "$stage/dist/downloads";cp -an "$APP/dist/downloads/." "$stage/dist/downloads/";fi
@@ -95,7 +95,9 @@ ready=0
 for attempt in {1..30};do if curl -fsS --max-time 3 http://127.0.0.1:5000/native-push/status >/dev/null 2>&1;then ready=1;break;fi;sleep 1;done
 [[ "$ready" == 1 ]]
 # Check the existing auth boundary before serving new UI.
-for route in /messages/1 /group-chats/1/messages /admin/desktop/guest-history;do code=$(curl -sS --max-time 10 -o /dev/null -w '%{http_code}' "http://127.0.0.1:5000$route");[[ "$code" == 401 || "$code" == 403 ]];done
+for route in /messages/1 /group-chats/1/messages /admin/desktop/guest-history /admin/desktop/guest-removed;do code=$(curl -sS --max-time 10 -o /dev/null -w '%{http_code}' "http://127.0.0.1:5000$route");[[ "$code" == 401 || "$code" == 403 ]];done
+code=$(curl -sS --max-time 10 -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' -d '{}' http://127.0.0.1:5000/admin/desktop/guest-accounts/1/remove)
+[[ "$code" == 401 || "$code" == 403 ]]
 mv "$APP/dist" "$backup/dist"
 mv "$stage/dist" "$APP/dist"
 echo "[5/5] Verify website and emoji static asset"

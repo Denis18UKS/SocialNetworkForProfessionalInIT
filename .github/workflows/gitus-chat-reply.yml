@@ -74,6 +74,8 @@ jobs:
           node deploy/build-gitus-admin-console.mjs
           for f in public/admin-console/*.js; do node --check "$f"; done
           grep -Fq 'getGuestHistory' public/admin-console/guests.js
+          grep -Fq 'guest-removed' public/admin-console/browser-bridge.js
+          grep -Fq 'guest-accounts/' public/admin-console/browser-bridge.js
           test -s public/admin-console/dialogs.js
       - name: Install local SVG emoji set
         run: |
