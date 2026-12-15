@@ -14,6 +14,7 @@ const registerChatActions=({app,db,verifyToken,notifyClients,getChatParticipants
     if(!rows.length)try{await db.query('ALTER TABLE '+table+' ADD COLUMN '+col+' '+def);}catch(e){if(e.code!=='ER_DUP_FIELDNAME')throw e;}
    }
   }
+  await db.query("CREATE TABLE IF NOT EXISTS sb_hidden_dialogs (user_id BIGINT UNSIGNED NOT NULL, peer_id BIGINT UNSIGNED NOT NULL, last_message_id BIGINT UNSIGNED NOT NULL DEFAULT 0, hidden_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY(user_id,peer_id)) ENGINE=InnoDB");
   await db.query("CREATE TABLE IF NOT EXISTS chat_custom_reactions (id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY, owner_id BIGINT UNSIGNED NOT NULL, name VARCHAR(60) NOT NULL, pack_name VARCHAR(80) NOT NULL, mime VARCHAR(32) NOT NULL, image MEDIUMBLOB NOT NULL, visibility VARCHAR(16) NOT NULL DEFAULT 'private', group_id BIGINT UNSIGNED NULL, active BOOLEAN NOT NULL DEFAULT TRUE, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP, KEY(owner_id), KEY(group_id)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
   await db.query("CREATE TABLE IF NOT EXISTS chat_message_receipts (scope VARCHAR(8) CHARACTER SET ascii NOT NULL, chat_id BIGINT UNSIGNED NOT NULL, message_id BIGINT UNSIGNED NOT NULL, user_id BIGINT UNSIGNED NOT NULL, delivered_at DATETIME NOT NULL, read_at DATETIME NULL, PRIMARY KEY(scope,chat_id,message_id,user_id), KEY(scope,chat_id,message_id)) ENGINE=InnoDB");
   await db.query("CREATE TABLE IF NOT EXISTS chat_message_reactions (scope VARCHAR(8) CHARACTER SET ascii NOT NULL, chat_id BIGINT UNSIGNED NOT NULL, message_id BIGINT UNSIGNED NOT NULL, user_id BIGINT UNSIGNED NOT NULL, reaction_key VARCHAR(100) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY(scope,chat_id,message_id,user_id,reaction_key), KEY(scope,chat_id,message_id)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
@@ -28,6 +29,22 @@ const registerChatActions=({app,db,verifyToken,notifyClients,getChatParticipants
  const visible=async(scope,chatId,userId,id)=>{if(await validateChatReply(db,scope,chatId,userId,id)===false)throw fail(404,'Сообщение недоступно');};
  const route=fn=>async(req,res)=>{try{await ensure();await fn(req,res,positive(req.user.id));}catch(e){if(!e.status)console.error('Chat actions:',e);res.status(e.status||500).json({message:e.status?e.message:'Ошибка операции с сообщением'});}};
  const sendEvent=(type,data,ids)=>{if(ids.length)notifyClients({type,data:{...data,recipientIds:ids}});};
+
+ // Personal list preference, independent of friendship, peer availability and shared message history.
+ app.get('/chat-actions/hidden-dialogs',verifyToken,route(async(req,res,uid)=>{
+  const [rows]=await db.query("SELECT h.peer_id FROM sb_hidden_dialogs h WHERE h.user_id=? AND NOT EXISTS (SELECT 1 FROM chats c JOIN messages m ON m.chat_id=c.id WHERE ((c.user_id_1=h.user_id AND c.user_id_2=h.peer_id) OR (c.user_id_2=h.user_id AND c.user_id_1=h.peer_id)) AND m.id>h.last_message_id AND m.user_id=h.peer_id AND COALESCE(m.is_deleted,0)=0)",[uid]);
+  res.json({ids:rows.map(r=>Number(r.peer_id))});
+ }));
+ app.post('/chat-actions/hidden-dialogs',verifyToken,route(async(req,res,uid)=>{
+  const peer=positive(req.body?.peerId),hidden=req.body?.hidden;
+  if(peer===uid||typeof hidden!=='boolean')throw fail(400,'Некорректный диалог');
+  if(!hidden){await db.query('DELETE FROM sb_hidden_dialogs WHERE user_id=? AND peer_id=?',[uid,peer]);return res.json({ok:true});}
+  const [[link]]=await db.query("SELECT 1 AS allowed FROM chats WHERE (user_id_1=? AND user_id_2=?) OR (user_id_1=? AND user_id_2=?) UNION SELECT 1 FROM friends WHERE status='accepted' AND ((user_id=? AND friend_id=?) OR (user_id=? AND friend_id=?)) LIMIT 1",[uid,peer,peer,uid,uid,peer,peer,uid]);
+  if(!link)throw fail(404,'Диалог не найден');
+  await db.query("INSERT INTO sb_hidden_dialogs(user_id,peer_id,last_message_id) SELECT ?,?,COALESCE(MAX(m.id),0) FROM chats c LEFT JOIN messages m ON m.chat_id=c.id WHERE (c.user_id_1=? AND c.user_id_2=?) OR (c.user_id_1=? AND c.user_id_2=?) ON DUPLICATE KEY UPDATE last_message_id=VALUES(last_message_id),hidden_at=CURRENT_TIMESTAMP",[uid,peer,uid,peer,peer,uid]);
+  res.json({ok:true});
+ }));
+
  app.post('/chat-actions/edit',verifyToken,route(async(req,res,uid)=>{
   const {scope,chatId,messageId,message}=req.body||{},cid=positive(chatId),mid=positive(messageId),info=scopeInfo(scope);
   if(typeof message!=='string'||message.length>20000)throw fail(400,'Некорректный текст');

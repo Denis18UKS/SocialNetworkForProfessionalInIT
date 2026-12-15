@@ -90,6 +90,8 @@ function createPlatformGuests({app,db,bcrypt,transporter,axios,wss}){
    if(method==='GET'&&(path==='/chat-actions/reaction-library'||/^\/chat-actions\/reaction-image\/\d+$/.test(path)))return next();
    if(method==='POST'&&path==='/chat-actions/reactions/set'){await rate(uid,'chat-reactions',60,30);await rate(uid,'chat-reactions-day',86400,300);return next();}
    if(method==='POST'&&path==='/chat-actions/edit'){const m=req.body?.message;if(typeof m!=='string'||m.length>2000||/@(?:everyone|all)\b/i.test(m))fail(400,'Гостям доступны сообщения до 2000 символов без массовых упоминаний.');await rate(uid,'message-minute',60,limits.messagesPerMinute);await rate(uid,'message-day',86400,limits.messagesPerDay);return next();}
+   // GITUS_HIDE_DIALOG_GUEST_V1
+   if((method==='GET'||method==='POST')&&path==='/chat-actions/hidden-dialogs'){await rate(uid,'dialog-visibility',60,30);return next();}
    if(method==='GET'||method==='HEAD'){
     if(path!=='/friend-requests/outgoing'&&!READ.test(path))fail(403,'Этот раздел недоступен гостям.');
     await checkRoom(req,uid,path);

@@ -1,3 +1,4 @@
+import {chatAction as dialogAction} from "@/lib/chat-actions";
 // GITUS_NO_NUMERIC_JSX_V1
 // GITUS_CHAT_COMPACT_V1
 import { useChatActions } from "@/components/ChatActions";
@@ -162,7 +163,11 @@ const Chats = () => {
     const clearSentReply = (id: number | null | undefined) => setReplyTarget(current => current?.id === id ? null : current);
     const [users, setUsers] = useState<User[]>([]);
     const [filteredUsers, setFilteredUsers] = useState<User[]>([]);
+    // GITUS_HIDE_DIALOG_V1
+    const [hiddenPeers,setHiddenPeers]=useState<number[]>([]);
+
     const [searchQuery, setSearchQuery] = useState('');
+    const shownUsers=filteredUsers.filter(user=>searchQuery.trim()||!hiddenPeers.includes(Number(user.id)));
     const [currentUser, setCurrentUser] = useState<DecodedToken | null>(null);
     const [unreadMessagesCount, setUnreadMessagesCount] = useState<{ [key: number]: number }>({});
     const [showScrollButton, setShowScrollButton] = useState(false);
@@ -504,6 +509,7 @@ const Chats = () => {
             if (notification.type === 'NEW_MESSAGE') {
                 const message = notification.data;
                 if (message.user_id !== currentUser?.id) {
+                    setHiddenPeers(prev=>prev.filter(id=>id!==Number(message.user_id)));
                     if (message.chat_id !== Number(chatId)) {
                         toast(`Новое сообщение от ${message.username || 'Неизвестный'}`);
                         setUnreadMessagesCount(prev => ({
@@ -557,6 +563,28 @@ const Chats = () => {
         return () => socket.close();
     }, [chatId, currentUser?.id, selectedUser]);
 
+    useEffect(()=>{
+        if(!currentUser?.id)return;
+        let alive=true,sequence=0;
+        const refresh=async()=>{const id=++sequence;try{const data=await dialogAction<{ids:number[]}>("hidden-dialogs");if(alive&&id===sequence)setHiddenPeers(data.ids.map(Number));}catch(e){console.warn("Hidden dialogs:",e);}};
+        void refresh();
+        const timer=window.setInterval(refresh,20000);
+        window.addEventListener("focus",refresh);
+        const changed=()=>void refresh();
+        window.addEventListener("sb-dialog-visibility",changed);
+        return()=>{alive=false;window.clearInterval(timer);window.removeEventListener("focus",refresh);window.removeEventListener("sb-dialog-visibility",changed);};
+    },[currentUser?.id]);
+    const hideDialog=async(user:User)=>{
+        if(!await confirmDialog("Удалить диалог с "+user.username+" из своего списка? Переписка и дружба сохранятся. Новое сообщение или повторное открытие вернут диалог."))return;
+        try{
+            await dialogAction("hidden-dialogs","POST",{peerId:user.id,hidden:true});
+            setHiddenPeers(prev=>[...new Set([...prev,Number(user.id)])]);
+            setSearchQuery("");setFilteredUsers(users);
+            if(selectedUser?.id===user.id){setSelectedUser(null);setMessages([]);setReplyTarget(null);setNewMessage("");navigate("/chats");}
+            window.dispatchEvent(new Event("sb-dialog-visibility"));
+            toast.success("Диалог удалён из списка");
+        }catch(e){toast.error((e as Error).message);}
+    };
     const selectChat = (user: User) => {
         if (selectedUser?.id === user.id) return;
 
@@ -578,12 +606,13 @@ const Chats = () => {
             body: JSON.stringify({ userId2: user.id }),
         })
             .then(response => response.json())
-            .then(chatData => {
+            .then(async chatData => {
                 if (chatData.id) {
+                    if(hiddenPeers.includes(Number(user.id))){await dialogAction("hidden-dialogs","POST",{peerId:user.id,hidden:false});setHiddenPeers(prev=>prev.filter(id=>id!==Number(user.id)));window.dispatchEvent(new Event("sb-dialog-visibility"));}
                     navigate(`/chats/${chatData.id}`);
                 }
             })
-            .catch(err => console.error("Ошибка при создании чата", err));
+            .catch(err => {console.error("Ошибка при создании чата",err);toast.error("Не удалось открыть диалог");});
     };
 
     const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -1005,10 +1034,10 @@ const Chats = () => {
                         </CardHeader>
                         <CardContent className="min-h-0 flex-1 overflow-y-auto p-0">
                             <ul className="divide-y divide-gray-200 dark:divide-gray-700">
-                                {filteredUsers.length === 0 ? (
-                                    <li className="p-4 text-center text-gray-500">Нет друзей</li>
+                                {shownUsers.length === 0 ? (
+                                    <li className="p-4 text-center text-gray-500">Нет диалогов</li>
                                 ) : (
-                                    filteredUsers.map(user => (
+                                    shownUsers.map(user => (
                                         <motion.li
                                             key={user.id}
                                             initial={{ opacity: 0 }}
@@ -1031,6 +1060,12 @@ const Chats = () => {
                                                         {user.isOnline ? "Онлайн" : "Оффлайн"}
                                                     </p>
                                                 </div>
+                                                <DropdownMenu>
+                                                  <DropdownMenuTrigger asChild><Button variant="ghost" size="icon" className="h-8 w-8 shrink-0" aria-label="Действия диалога" onClick={e=>e.stopPropagation()}><MoreVertical className="h-4 w-4"/></Button></DropdownMenuTrigger>
+                                                  <DropdownMenuContent align="end" onClick={e=>e.stopPropagation()}>
+                                                    <DropdownMenuItem className="text-red-500" onSelect={()=>void hideDialog(user)}><Trash2 className="mr-2 h-4 w-4"/>Удалить диалог</DropdownMenuItem>
+                                                  </DropdownMenuContent>
+                                                </DropdownMenu>
                                                 {unreadMessagesCount[user.id] > 0 && (
                                                     <Badge variant="destructive" className="ml-2">
                                                         {unreadMessagesCount[user.id]}
@@ -1111,6 +1146,9 @@ const Chats = () => {
                                                 </Button>
                                             </DropdownMenuTrigger>
                                             <DropdownMenuContent align="end">
+                                                <DropdownMenuItem onClick={()=>selectedUser&&void hideDialog(selectedUser)} className="text-red-500">
+                                                    <Trash2 className="mr-2 h-4 w-4"/>Удалить диалог
+                                                </DropdownMenuItem>
                                                 <DropdownMenuItem onClick={handleClearChat}>
                                                     <Eraser className="mr-2 h-4 w-4" />
                                                     Очистить чат
