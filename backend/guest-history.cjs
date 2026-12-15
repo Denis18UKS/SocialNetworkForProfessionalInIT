@@ -11,7 +11,7 @@ const fields=['id','chat_id','group_chat_id','user_id','message','media','file_n
 const selectFields=row=>Object.fromEntries(fields.map(k=>[k,row[k]??null]));
 const remapUser=(uid,source,target)=>Number(uid)===source?target:uid;
 const tableInfo=scope=>scope==='personal'?{table:'messages',col:'chat_id',pins:'message_pins'}:scope==='group'?{table:'group_chat_messages',col:'group_chat_id',pins:'group_message_pins'}:fail(400,'Некорректный тип чата');
-const createGuestHistory=({app,db,admin,wrap,transporter})=>{
+const createGuestHistory=({app,db,admin,wrap,transporter,disconnect=()=>{}})=>{
  let schema;
  const ensure=()=>{if(!schema){schema=(async()=>{
   await ensureReplySchema(db);
@@ -22,6 +22,7 @@ const createGuestHistory=({app,db,admin,wrap,transporter})=>{
   await db.query("CREATE TABLE IF NOT EXISTS sb_guest_history_archives (id CHAR(36) PRIMARY KEY,guest_id BIGINT UNSIGNED NOT NULL,nickname VARCHAR(100) NOT NULL,body MEDIUMTEXT NOT NULL,signature CHAR(64) NOT NULL,dialog_count INT NOT NULL,message_count INT NOT NULL,finalized BOOLEAN NOT NULL DEFAULT FALSE,created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,INDEX(guest_id,created_at)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
   const [finalizedColumns]=await db.query("SHOW COLUMNS FROM sb_guest_history_archives LIKE 'finalized'");
   if(!finalizedColumns.length)await db.query("ALTER TABLE sb_guest_history_archives ADD COLUMN finalized BOOLEAN NOT NULL DEFAULT FALSE");
+  await db.query("CREATE TABLE IF NOT EXISTS sb_guest_history_removed (guest_id BIGINT UNSIGNED PRIMARY KEY,archive_id CHAR(36) NOT NULL,admin_id BIGINT UNSIGNED NOT NULL,reason VARCHAR(500) NOT NULL,removed_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
   await db.query("CREATE TABLE IF NOT EXISTS sb_guest_history_targets (guest_id BIGINT UNSIGNED PRIMARY KEY,target_id BIGINT UNSIGNED NOT NULL,admin_id BIGINT UNSIGNED NOT NULL,reason VARCHAR(500) NOT NULL,created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
   await db.query("CREATE TABLE IF NOT EXISTS sb_guest_history_mapping (guest_id BIGINT UNSIGNED NOT NULL,scope VARCHAR(8) NOT NULL,source_chat BIGINT UNSIGNED NOT NULL,source_message BIGINT UNSIGNED NOT NULL,target_chat BIGINT UNSIGNED NOT NULL,target_message BIGINT UNSIGNED NOT NULL,PRIMARY KEY(guest_id,scope,source_chat,source_message)) ENGINE=InnoDB");
   await db.query("CREATE TABLE IF NOT EXISTS sb_guest_history_audit (id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,admin_id BIGINT UNSIGNED NOT NULL,guest_id BIGINT UNSIGNED NOT NULL,target_id BIGINT UNSIGNED NULL,action_name VARCHAR(32) NOT NULL,details_json TEXT NULL,created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
@@ -70,8 +71,16 @@ const createGuestHistory=({app,db,admin,wrap,transporter})=>{
   return out;
  };
 
- const snapshot=async(guest,actor=0)=>{
+ const snapshot=async(guest,actor=0,removalReason=null)=>{
   await ensure();const conn=await db.getConnection();try{await conn.beginTransaction();
+   if(removalReason!==null){
+    const [[locked]]=await conn.query("SELECT g.converted,u.role FROM sb_guest_accounts g JOIN users u ON u.id=g.user_id WHERE g.user_id=? FOR UPDATE",[guest]);
+    if(!locked||Number(locked.converted)||locked.role!=='user')fail(404,'Гостевой аккаунт не найден или уже преобразован.');
+    const [[previous]]=await conn.query("SELECT archive_id FROM sb_guest_history_removed WHERE guest_id=?",[guest]);
+    if(previous){await conn.commit();return {id:previous.archive_id,guestId:guest,alreadyRemoved:true};}
+    // End the session in the same transaction as the archive. Failure rolls back both.
+    await conn.query("UPDATE sb_guest_accounts SET revoked=1 WHERE user_id=? AND converted=0",[guest]);
+   }
    const g=await getGuest(conn,guest);if(!g||Number(g.converted))fail(404,'Гостевой аккаунт недоступен для нового архива');
    const [personal]=await conn.query('SELECT c.id,c.user_id_1,c.user_id_2,u.username AS name,cc.cleared_at FROM chats c JOIN users u ON u.id=IF(c.user_id_1=?,c.user_id_2,c.user_id_1) LEFT JOIN chat_clears cc ON cc.chat_id=c.id AND cc.user_id=? WHERE c.user_id_1=? OR c.user_id_2=? ORDER BY c.id',[guest,guest,guest,guest]);
    const [groups]=await conn.query('SELECT gc.id,gc.name,cc.cleared_at FROM group_chat_members gm JOIN group_chats gc ON gc.id=gm.group_chat_id LEFT JOIN group_chat_clears cc ON cc.group_chat_id=gc.id AND cc.user_id=? WHERE gm.user_id=?',[guest,guest]);
@@ -86,7 +95,13 @@ const createGuestHistory=({app,db,admin,wrap,transporter})=>{
    const envelope=pack(payload);unpack(envelope);
    const archiveId=crypto.randomUUID();
    await conn.query('INSERT INTO sb_guest_history_archives(id,guest_id,nickname,body,signature,dialog_count,message_count,finalized) VALUES(?,?,?,?,?,?,?,?)',[archiveId,guest,g.nickname,envelope.body,envelope.signature,dialogs.length,total,Boolean(ended(g))]);
-   await audit(conn,actor,guest,null,'archive',{archiveId,messages:total});await conn.commit();return {id:archiveId,guestId:guest,dialogs:dialogs.length,messages:total};
+   await audit(conn,actor,guest,null,'archive',{archiveId,messages:total});
+   if(removalReason!==null){
+    await conn.query("UPDATE users SET isBlocked='заблокирован',reason_blocked=? WHERE id=? AND role='user'",[removalReason,guest]);
+    await conn.query("INSERT INTO sb_guest_history_removed(guest_id,archive_id,admin_id,reason) VALUES(?,?,?,?)",[guest,archiveId,actor,removalReason]);
+    await audit(conn,actor,guest,null,'remove_guest',{archiveId,reason:removalReason});
+   }
+   await conn.commit();return {id:archiveId,guestId:guest,dialogs:dialogs.length,messages:total};
   }catch(e){await conn.rollback();throw e;}finally{conn.release();}
  };
  const load=async(body)=>{
@@ -129,6 +144,18 @@ const createGuestHistory=({app,db,admin,wrap,transporter})=>{
   return {dialogs,count,accountData:accountCounts(p.accountData)};
  };
  const route=fn=>wrap(async(req,res)=>{const actor=await admin(req);await ensure();await fn(req,res,actor);});
+ app.get('/admin/desktop/guest-removed',route(async(req,res)=>{
+  const [rows]=await db.query('SELECT guest_id FROM sb_guest_history_removed');
+  res.json({ids:rows.map(r=>Number(r.guest_id))});
+ }));
+ app.post('/admin/desktop/guest-accounts/:id/remove',route(async(req,res,actor)=>{
+  const guest=id(req.params.id),reason=typeof req.body?.reason==='string'?req.body.reason.trim():'';
+  if(guest===actor)fail(400,'Нельзя удалить собственный аккаунт.');
+  if(!reason||reason.length>500)fail(400,'Укажите причину удаления.');
+  const result=await snapshot(guest,actor,reason);
+  try{disconnect(guest);}catch(e){console.warn('Guest disconnect:',e.message);}
+  res.json({ok:true,...result});
+ }));
  app.get('/admin/desktop/guest-history',route(async(req,res)=>{const [rows]=await db.query('SELECT id,guest_id,nickname,dialog_count,message_count,created_at FROM sb_guest_history_archives ORDER BY created_at DESC LIMIT 500');res.json(rows);}));
  app.post('/admin/desktop/guest-history/create',route(async(req,res,actor)=>res.status(201).json(await snapshot(id(req.body?.guestId),actor))));
  app.get('/admin/desktop/guest-history/:id/export',route(async(req,res,actor)=>{

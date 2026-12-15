@@ -223,7 +223,9 @@ ipcMain.handle('admin:guest-revoke-user', (_e,id) => {if(!Number.isSafeInteger(N
 ipcMain.handle('admin:stats', () => request('/admin/desktop/stats', { token: requireDesktopSession() }));
 ipcMain.handle('admin:users', async (_event, query) => {
   const users = await request(`/admin/v2/users?search=${encodeURIComponent(String(query || ''))}`, { token: requireDesktopSession() });
-  return { users: Array.isArray(users) ? users : [] };
+  const removed=await request('/admin/desktop/guest-removed',{token:requireDesktopSession()});
+  const ids=new Set((removed.ids||[]).map(Number));
+  return { users: (Array.isArray(users)?users:[]).filter(u=>!ids.has(Number(u.id))) };
 });
 ipcMain.handle('admin:audit', () => request('/admin/desktop/audit?limit=120', { token: requireDesktopSession() }));
 ipcMain.handle('admin:posts', () => request('/admin/posts', { token: requireDesktopSession() }));
@@ -237,8 +239,8 @@ ipcMain.handle('admin:block-user', (_event, payload) => request(`/admin/v2/users
   method: payload?.blocked ? 'POST' : 'DELETE', token: requireDesktopSession(),
   body: payload?.blocked ? { reason: String(payload?.reason || '').slice(0, 500) } : undefined,
 }));
-ipcMain.handle('admin:delete-user', (_event, payload) => request(`/admin/v2/users/${Number(payload?.id)}`, {
-  method: 'DELETE', token: requireDesktopSession(),
+ipcMain.handle('admin:delete-user', (_event, payload) => request(payload?.guest?`/admin/desktop/guest-accounts/${Number(payload?.id)}/remove`:`/admin/v2/users/${Number(payload?.id)}`, {
+  method: payload?.guest?'POST':'DELETE', token: requireDesktopSession(),
   body: { reason: String(payload?.reason || 'Удалено администратором').slice(0, 500) },
 }));
 ipcMain.handle('admin:set-role', (_event, payload) => request(`/admin/desktop/users/${Number(payload?.id)}/role`, {

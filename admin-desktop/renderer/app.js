@@ -304,16 +304,18 @@ function bindUserActions() {
   document.querySelectorAll('.delete-user-btn').forEach((button) => button.addEventListener('click', async () => {
     const id = Number(button.dataset.id);
     const name = String(button.dataset.name || `#${id}`);
-    if (!await window.SBDialog.confirm(`Удалить пользователя ${name}? Аккаунт будет деактивирован и анонимизирован, чтобы не сломать связанные сообщения.`)) return;
+    const user=state.users.find(u=>Number(u.id)===id);
+    const guest=String(user?.email||'').toLowerCase().endsWith('@guest.invalid');
+    if (!await window.SBDialog.confirm(guest?`Удалить гостевой аккаунт ${name}? Сначала будет создан архив. Доступ завершится, переписка и связи останутся доступны для переноса.`:`Удалить пользователя ${name}? Аккаунт будет деактивирован и анонимизирован, чтобы не сломать связанные сообщения.`)) return;
     const reason = String(await window.SBDialog.prompt('Причина удаления:', 'Удалено администратором') || '').trim();
     if (!reason) return;
     state.busy = true;
     state.error = '';
     render();
     try {
-      await api.deleteUser({ id, reason });
+      await api.deleteUser({ id, reason, guest });
       state.users = (await api.getUsers(state.query)).users || [];
-      state.notice = 'Пользователь удалён и деактивирован.';
+      state.notice = guest?'Гость удалён из списка, доступ завершён. Архив доступен в разделе «Гостевой режим».':'Пользователь удалён и деактивирован.';
     } catch (error) {
       state.error = error.message || String(error);
     }

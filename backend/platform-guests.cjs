@@ -184,7 +184,7 @@ function createPlatformGuests({app,db,bcrypt,transporter,axios,wss}){
  }
  function routes(){
   // GITUS_GUEST_HISTORY_V1
-  require('./guest-history.cjs').createGuestHistory({app,db,admin,wrap,transporter});
+  require('./guest-history.cjs').createGuestHistory({app,db,admin,wrap,transporter,disconnect});
   app.post('/guest/invite/check',wrap(async(req,res)=>{
    await rate('ip:'+req.ip,'invite-check',60,proxyShared(req)?300:40);
    if(!key(req.body?.token))fail(404,'Приглашение недействительно.');

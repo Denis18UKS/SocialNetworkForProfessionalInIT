@@ -1,5 +1,5 @@
 import fs from 'node:fs';
-function patchGuest(s){if(s.includes("GITUS_GUEST_HISTORY_V1"))return s;const anchor=" function routes(){";if(!s.includes(anchor))throw Error("guest routes anchor missing");return s.replace(anchor,anchor+"\n  // GITUS_GUEST_HISTORY_V1\n  require('./guest-history.cjs').createGuestHistory({app,db,admin,wrap,transporter});");}
+function patchGuest(s){if(s.includes("GITUS_GUEST_HISTORY_V1"))return s.replace('createGuestHistory({app,db,admin,wrap,transporter});','createGuestHistory({app,db,admin,wrap,transporter,disconnect});');const anchor=" function routes(){";if(!s.includes(anchor))throw Error("guest routes anchor missing");return s.replace(anchor,anchor+"\n  // GITUS_GUEST_HISTORY_V1\n  require('./guest-history.cjs').createGuestHistory({app,db,admin,wrap,transporter,disconnect});");}
 function patchGuestActions(s){
  if(s.includes("GITUS_GUEST_CHAT_ACTIONS_V1"))return s;
  const anchor="   if(method==='GET'||method==='HEAD'){";
