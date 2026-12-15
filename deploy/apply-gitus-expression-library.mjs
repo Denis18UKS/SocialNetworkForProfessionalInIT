@@ -24,6 +24,8 @@ function patchStickerUrls(s){
   }`);
 }
 function patchZero(s){
+ // Also repair installations that already have the older V1 marker.
+ s=s.replace(/\{\s*\(!msg\.sticker_id\s*\|\|\s*msg\.is_deleted\)\s*&&/g,"{Boolean(!msg.sticker_id || msg.is_deleted) &&");
  if(s.includes("GITUS_NO_NUMERIC_JSX_V1"))return s;
  s=s.replaceAll("{(msg.media || msg.file_path) &&","{Boolean(msg.media || msg.file_path) &&").replaceAll("{msg.forward_author &&","{Boolean(msg.forward_author) &&").replaceAll("&& msg.message && (!isVoiceMessage(msg) || revealedVoiceTextIds[msg.id]) &&","&& Boolean(msg.message) && Boolean(!isVoiceMessage(msg) || revealedVoiceTextIds[msg.id]) &&").replaceAll("{msg.duration &&","{Number(msg.duration)>0 &&").replaceAll("{fileSize &&","{Boolean(fileSize) &&").replaceAll("{!expression && messageTranscriptions[msg.id] &&","{!expression && Boolean(messageTranscriptions[msg.id]) &&").replaceAll("{!expression && translatedMessages[msg.id] &&","{!expression && Boolean(translatedMessages[msg.id]) &&");
  return "// GITUS_NO_NUMERIC_JSX_V1\n"+s;

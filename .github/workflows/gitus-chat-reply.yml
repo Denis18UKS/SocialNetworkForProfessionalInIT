@@ -25,6 +25,7 @@ on:
       - "deploy/install-chat-emoji-assets.sh"
       - "deploy/*gitus-expression-library*"
       - "deploy/build-gitus-reaction-catalog.mjs"
+      - "deploy/test-gitus-sticker-zero.mjs"
       - ".github/workflows/gitus-chat-reply.yml"
   workflow_dispatch:
 permissions:
@@ -85,6 +86,8 @@ jobs:
         run: npm ci
         env:
           PUPPETEER_SKIP_DOWNLOAD: "true"
+      - name: Verify sticker numeric flag rendering
+        run: node deploy/test-gitus-sticker-zero.mjs
       - name: Build website
         run: npm run build
         env:

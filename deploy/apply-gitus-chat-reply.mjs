@@ -37,7 +37,7 @@ function patchPage(s,group){
  s=s.replaceAll("messageTranscriptions[msg.id] && (","!expression && messageTranscriptions[msg.id] && (").replaceAll("translatedMessages[msg.id] && translatedMessages[msg.id] !== msg.message && (","!expression && translatedMessages[msg.id] && translatedMessages[msg.id] !== msg.message && (");
  // Find the actual text wrapper, preserving existing voice/deletion conditions.
  const messageGate=/\{([^\n{}]*\bmsg\.message\b[^\n{}]*?)\s*&&\s*\(\s*(?=<div className="space-y-1[^"]*">)/;
- s=required(s,messageGate,(_whole,condition)=>'{(!msg.sticker_id || msg.is_deleted) && '+condition.trim()+' && (\n                                                    ');
+ s=required(s,messageGate,(_whole,condition)=>'{Boolean(!msg.sticker_id || msg.is_deleted) && '+condition.trim()+' && (\n                                                    ');
  s=s.replaceAll("msg.user_id === currentUser?.id ? 'text-white/70","!expression && msg.user_id === currentUser?.id ? 'text-white/70");
  s=required(s,'<div className="flex items-center gap-2 ml-2">\n                                                        <button','<div className="flex items-center gap-2 ml-2">\n                                                        {!msg.is_deleted && <ReplyAction onClick={() => setReplyTarget(msg)} />}\n                                                        <button');
  const composer=/<div(?: data-composer-controls="true")? className="flex min-w-0 items-end gap-1\.5 sm:gap-2">/;

@@ -1249,7 +1249,7 @@ const GroupChats = () => {
                                                     {Boolean(msg.forward_author) && !msg.is_deleted && <div className="mb-1 text-sm font-semibold opacity-85">{msg.forward_author}</div>}
                                                 {msg.reply_to_id ? <ReplyQuote message={messages.find(item => Number(item.id) === Number(msg.reply_to_id))} onJump={() => scrollToMessage(Number(msg.reply_to_id))} /> : null}
                                                 {msg.sticker_id && !msg.is_deleted ? <StickerBubble stickerId={Number(msg.sticker_id)} /> : null}
-                                                {(!msg.sticker_id || msg.is_deleted) && Boolean(msg.message) && Boolean(!isVoiceMessage(msg) || revealedVoiceTextIds[msg.id]) && (
+                                                {Boolean(!msg.sticker_id || msg.is_deleted) && Boolean(msg.message) && Boolean(!isVoiceMessage(msg) || revealedVoiceTextIds[msg.id]) && (
                                                         <div className="space-y-1 text-[14px] leading-snug md:text-[16px]">
                                                             <ChatMessageText text={expression ? msg.message : translatedMessages[msg.id] || msg.message} largeEmoji={expression && !msg.sticker_id} />
                                                             {!expression && Boolean(messageTranscriptions[msg.id]) && (
