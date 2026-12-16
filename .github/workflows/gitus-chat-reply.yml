@@ -41,6 +41,10 @@ jobs:
         with:
           node-version: "22"
           cache: npm
+      - name: Install dependencies
+        run: npm ci
+        env:
+          PUPPETEER_SKIP_DOWNLOAD: "true"
       - name: Validate backend, migrations and deployment syntax
         run: |
           bash -n deploy/update-gitus-chat-reply.sh
@@ -90,7 +94,7 @@ jobs:
               s=p.read_text()
               old="['mp4', 'webm', 'ogg'].includes(ext)"
               assert old in s, p
-              p.write_text(s.replace(old,"['webm','mp4','mov','mkv'].includes(ext)"))
+              p.write_text(s.replace(old,"['webm','mp4','mov','mkv'].includes(ext)").replace("mediaPath","attachmentPath").replace("mediaUrl","attachmentUrl"))
           PY
           (cd "$fixture" && node "$GITHUB_WORKSPACE/deploy/apply-gitus-chat-language.mjs")
           for f in "$fixture"/src/pages/*.tsx; do
@@ -113,10 +117,6 @@ jobs:
         run: |
           bash deploy/install-chat-emoji-assets.sh
           bash deploy/install-gitus-expression-library.sh
-      - name: Install dependencies
-        run: npm ci
-        env:
-          PUPPETEER_SKIP_DOWNLOAD: "true"
       - name: Verify sticker numeric flag rendering
         run: node deploy/test-gitus-sticker-zero.mjs
       - name: Build website
