@@ -1,3 +1,6 @@
+import {useChatLanguage} from "@/lib/chat-language";
+import ChatVoiceMessage from "@/components/ChatVoiceMessage";
+// GITUS_CHAT_LANGUAGE_V2
 import {chatAction as dialogAction} from "@/lib/chat-actions";
 // GITUS_NO_NUMERIC_JSX_V1
 // GITUS_CHAT_COMPACT_V1
@@ -223,7 +226,7 @@ const Chats = () => {
     const isVoiceMessage = (message: Message) => {
         const mediaPath = message.media || message.file_path || "";
         const fileName = (message.file_name || "").toLowerCase();
-        const isAudio = /\.(wav|webm|ogg|mp3)$/i.test(mediaPath) || /\.(wav|webm|ogg|mp3)$/i.test(fileName);
+        const isAudio = /\.(wav|webm|ogg|mp3|m4a|aac|opus|mp4)$/i.test(mediaPath) || /\.(wav|webm|ogg|mp3|m4a|aac|opus|mp4)$/i.test(fileName);
         return isAudio && (fileName.includes("voice") || fileName.includes("голос") || fileName === "voice-message.wav");
     };
 
@@ -232,93 +235,46 @@ const Chats = () => {
         setNewMessage(prev => prev + emoji);
     };
 
+    const recordingGeneration=useRef(0);
+    const recordingBusy=useRef(false);
+    const recordingStream=useRef<MediaStream|null>(null);
+    const [recordingStarting,setRecordingStarting]=useState(false);
+    useEffect(()=>()=>{recordingGeneration.current++;recordingCancelledRef.current=true;const recorder=mediaRecorder.current;if(recorder&&recorder.state!=="inactive")recorder.stop();recordingStream.current?.getTracks().forEach(t=>t.stop());if(timerRef.current)clearInterval(timerRef.current);recordingBusy.current=false;},[chatId]);
     const startRecording = async () => {
+        if(recordingBusy.current||!chatId)return;
+        recordingBusy.current=true;setRecordingStarting(true);
+        const generation=++recordingGeneration.current;
+        let stream:MediaStream|null=null;
         try {
-            setRecordingTime(0);
-            recordingCancelledRef.current = false;
-            voiceTranscriptRef.current = "";
-            const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-            mediaRecorder.current = new MediaRecorder(stream);
-            const settings = readSettings();
-            const SpeechRecognition = getSpeechRecognition();
-
-            if (SpeechRecognition) {
-                const recognition = new SpeechRecognition();
-                recognition.lang = settings.appLanguage === "en" ? "en-US" : "ru-RU";
-                recognition.continuous = true;
-                recognition.interimResults = true;
-                recognition.onresult = (event) => {
-                    let transcript = "";
-                    for (let index = 0; index < event.results.length; index += 1) {
-                        transcript += event.results[index][0]?.transcript || "";
-                    }
-                    voiceTranscriptRef.current = transcript.trim();
-                };
-                recognition.onerror = () => undefined;
-                speechRecognitionRef.current = recognition;
-                recognition.start();
-            }
-
-            mediaRecorder.current.ondataavailable = (e) => {
-                if (e.data.size > 0) {
-                    audioChunks.current.push(e.data);
-                }
+            setRecordingTime(0);recordingCancelledRef.current=false;voiceTranscriptRef.current="";
+            stream=await navigator.mediaDevices.getUserMedia({audio:true});
+            if(generation!==recordingGeneration.current){stream.getTracks().forEach(t=>t.stop());return;}
+            recordingStream.current=stream;
+            const preferred=["audio/webm;codecs=opus","audio/ogg;codecs=opus","audio/mp4"].find(m=>MediaRecorder.isTypeSupported(m));
+            const recorder=preferred?new MediaRecorder(stream,{mimeType:preferred}):new MediaRecorder(stream);
+            mediaRecorder.current=recorder;const chunks:Blob[]=[];
+            recorder.ondataavailable=e=>{if(e.data.size)chunks.push(e.data);};
+            recorder.onstop=()=>{
+                const valid=generation===recordingGeneration.current&&!recordingCancelledRef.current;
+                const mime=recorder.mimeType||chunks[0]?.type||"audio/webm";
+                const ext=mime.includes("mp4")?"m4a":mime.includes("ogg")?"ogg":mime.includes("wav")?"wav":"webm";
+                const blob=new Blob(chunks,{type:mime});
+                stream?.getTracks().forEach(t=>t.stop());
+                if(generation!==recordingGeneration.current)return;
+                recordingStream.current=null;mediaRecorder.current=null;recordingBusy.current=false;setRecordingStarting(false);setIsRecording(false);setShowCancelRecording(false);setRecordingTime(0);
+                if(timerRef.current)clearInterval(timerRef.current);
+                if(valid&&blob.size>0)sendVoiceMessageRef.current(new File([blob],"voice-message."+ext,{type:mime,lastModified:Date.now()}));
+                else if(valid)toast.error("Запись пустая");
             };
-
-            mediaRecorder.current.onstop = async () => {
-                const audioBlob = new Blob(audioChunks.current, { type: 'audio/wav' });
-                const audioFile = new File([audioBlob], 'voice-message.wav', {
-                    type: 'audio/wav',
-                    lastModified: Date.now()
-                });
-
-                if (!recordingCancelledRef.current && audioBlob.size > 0) {
-                    sendVoiceMessageRef.current(audioFile);
-                }
-                audioChunks.current = [];
-                stream.getTracks().forEach(track => track.stop());
-                setRecordingTime(0);
-                recordingCancelledRef.current = false;
-            };
-
-            mediaRecorder.current.start();
-            setIsRecording(true);
-            setShowCancelRecording(true);
-
-            timerRef.current = setInterval(() => {
-                setRecordingTime(prev => prev + 1);
-            }, 1000);
-        } catch (error) {
-            console.error('Ошибка доступа к микрофону:', error);
-            toast.error('Не удалось получить доступ к микрофону');
-        }
+            recorder.onerror=()=>{recordingCancelledRef.current=true;stream?.getTracks().forEach(t=>t.stop());if(recorder.state!=="inactive")recorder.stop();toast.error("Ошибка записи голосового сообщения");};
+            recorder.start();setRecordingStarting(false);setIsRecording(true);setShowCancelRecording(true);
+            const started=Date.now();
+            timerRef.current=setInterval(()=>{const seconds=Math.floor((Date.now()-started)/1000);setRecordingTime(seconds);if(seconds>=180&&recorder.state==="recording")recorder.stop();},250);
+        }catch(error){stream?.getTracks().forEach(t=>t.stop());if(generation===recordingGeneration.current){recordingBusy.current=false;setRecordingStarting(false);setIsRecording(false);toast.error("Не удалось получить доступ к микрофону");}}
     };
+    const stopRecording = () => {if(mediaRecorder.current?.state==="recording")mediaRecorder.current.stop();};
+    const cancelRecording = () => {recordingCancelledRef.current=true;if(mediaRecorder.current?.state==="recording")mediaRecorder.current.stop();};
 
-    const stopRecording = () => {
-        if (mediaRecorder.current?.state === 'recording') {
-            recordingCancelledRef.current = false;
-            mediaRecorder.current.stop();
-            speechRecognitionRef.current?.stop();
-            speechRecognitionRef.current = null;
-            setIsRecording(false);
-            setShowCancelRecording(false);
-            if (timerRef.current) clearInterval(timerRef.current);
-        }
-    };
-
-    const cancelRecording = () => {
-        if (mediaRecorder.current?.state === 'recording') {
-            recordingCancelledRef.current = true;
-            mediaRecorder.current.stop();
-            speechRecognitionRef.current?.abort();
-            speechRecognitionRef.current = null;
-            audioChunks.current = [];
-            setIsRecording(false);
-            setShowCancelRecording(false);
-            setRecordingTime(0);
-            if (timerRef.current) clearInterval(timerRef.current);
-        }
-    };
 
     useEffect(() => {
         const fetchFriends = async () => {
@@ -679,7 +635,7 @@ const Chats = () => {
     };
 
     sendVoiceMessageRef.current = (file: File) => {
-        void sendMediaMessage(file, voiceTranscriptRef.current);
+        void sendMediaMessage(file, "");
     };
 
     // SOCIALBIRD_CHAT_EXPRESSION_V1: sticker-send
@@ -768,44 +724,8 @@ const Chats = () => {
         };
     }, []);
 
-    useEffect(() => {
-        const settings = readSettings();
-        if (!settings.autoTranslate) {
-            setTranslatedMessages({});
-            setMessageTranscriptions({});
-            return;
-        }
+    const languageView=useChatLanguage("personal",Number(chatId),currentUser?.id,messages,isVoiceMessage,translationSettingsVersion);
 
-        const token = localStorage.getItem("token");
-        if (!token) return;
-
-        messages
-            .filter((msg) => msg.message && !translatedMessages[msg.id])
-            .forEach(async (msg) => {
-                try {
-                    const response = await fetch("http://localhost:5000/translate", {
-                        method: "POST",
-                        headers: {
-                            "Content-Type": "application/json",
-                            Authorization: `Bearer ${token}`,
-                        },
-                        body: JSON.stringify({
-                            text: msg.message,
-                            target: settings.translateLanguage,
-                            transcription: settings.transcriptionEnabled,
-                        }),
-                    });
-                    if (!response.ok) return;
-                    const data = await response.json();
-                    setTranslatedMessages((current) => ({ ...current, [msg.id]: data.translated }));
-                    if (data.transcription) {
-                        setMessageTranscriptions((current) => ({ ...current, [msg.id]: data.transcription }));
-                    }
-                } catch (error) {
-                    console.error("Translation error:", error);
-                }
-            });
-    }, [messages, translatedMessages, translationSettingsVersion]);
 
     const handleDeleteMessage = async (messageId: number) => {
         const token = localStorage.getItem("token");
@@ -1196,15 +1116,11 @@ const Chats = () => {
                                                 {Boolean(msg.forward_author) && !msg.is_deleted && <div className="mb-1 text-sm font-semibold opacity-85">{msg.forward_author}</div>}
                                                 {msg.reply_to_id ? <ReplyQuote message={messages.find(item => Number(item.id) === Number(msg.reply_to_id))} onJump={() => scrollToMessage(Number(msg.reply_to_id))} /> : null}
                                                 {msg.sticker_id && !msg.is_deleted ? <StickerBubble stickerId={Number(msg.sticker_id)} /> : null}
-                                                {Boolean(!msg.sticker_id || msg.is_deleted) && Boolean(msg.message) && Boolean(!isVoiceMessage(msg) || revealedVoiceTextIds[msg.id]) && (
+                                                {Boolean(!msg.sticker_id || msg.is_deleted) && Boolean(msg.message) && Boolean(!isVoiceMessage(msg)) && (
                                                     <div className="space-y-1 text-[14px] leading-snug md:text-[16px]">
-                                                        <ChatMessageText text={expression ? msg.message : translatedMessages[msg.id] || msg.message} largeEmoji={expression && !msg.sticker_id} />
-                                                        {!expression && Boolean(messageTranscriptions[msg.id]) && (
-                                                            <div className="text-xs opacity-80">Как читать: {messageTranscriptions[msg.id]}</div>
-                                                        )}
-                                                        {!expression && Boolean(translatedMessages[msg.id]) && translatedMessages[msg.id] !== msg.message && (
-                                                            <div className="text-xs opacity-70"><ChatMessageText text={msg.message} /></div>
-                                                        )}
+                                                        <ChatMessageText text={expression ? msg.message : languageView.text(msg)} largeEmoji={expression && !msg.sticker_id} />
+                                                        
+                                                        
                                                     </div>
                                                 )}
 
@@ -1263,7 +1179,7 @@ const Chats = () => {
                                                         );
                                                     }
 
-                                                    if (['mp4', 'webm', 'ogg'].includes(ext)) {
+                                                    if (!isVoiceMessage(msg) && ['mp4', 'webm', 'ogg'].includes(ext)) {
                                                         return (
                                                             <div className="mt-2">
                                                                 <video controls preload="metadata" playsInline className="block aspect-video max-h-[60vh] w-full min-w-0 max-w-full rounded bg-black object-contain">
@@ -1277,18 +1193,12 @@ const Chats = () => {
                                                         );
                                                     }
 
-                                                    if (['mp3', 'wav', 'ogg'].includes(ext)) {
+                                                    if (isVoiceMessage(msg) || ['mp3', 'wav', 'ogg', 'm4a', 'aac', 'opus'].includes(ext)) {
                                                         const voiceMessage = isVoiceMessage(msg);
                                                         return (
                                                             <div className={voiceMessage ? "mt-2 min-w-0" : "mt-2 w-[280px] max-w-[70vw] overflow-hidden"}>
                                                                 {voiceMessage && (
-                                                                    <VoiceMessageBubble
-                                                                        src={mediaUrl}
-                                                                        transcript={msg.message}
-                                                                        revealed={Boolean(revealedVoiceTextIds[msg.id])}
-                                                                        onToggleTranscript={() => setRevealedVoiceTextIds((current) => ({ ...current, [msg.id]: !current[msg.id] }))}
-                                                                        onMissingTranscript={() => toast.info("Для этого голосового сообщения нет сохраненной расшифровки")}
-                                                                    />
+                                                                    <ChatVoiceMessage src={mediaUrl} scope="personal" chatId={Number(chatId)} messageId={msg.id} />
                                                                 )}
                                                                 {!voiceMessage && (
                                                                     <audio controls className="block w-full min-w-0">
@@ -1347,7 +1257,7 @@ const Chats = () => {
                                         </motion.div>
                                     ); })}
                                     <div ref={messagesEndRef} />
-                                    {actions.render({onReply:id=>{const m=messages.find(x=>x.id===id);if(m)setReplyTarget(m);},onPin:id=>{const m=messages.find(x=>x.id===id);if(m)void handleTogglePinMessage(m);},onDelete:id=>{const m=messages.find(x=>x.id===id);if(m){setMessageToDelete(m);setShowDeleteOptions(true);}}})}
+                                    {actions.render({onOriginal:languageView.toggle,canOriginal:languageView.canToggle,showingOriginal:languageView.showingOriginal,onReply:id=>{const m=messages.find(x=>x.id===id);if(m)setReplyTarget(m);},onPin:id=>{const m=messages.find(x=>x.id===id);if(m)void handleTogglePinMessage(m);},onDelete:id=>{const m=messages.find(x=>x.id===id);if(m){setMessageToDelete(m);setShowDeleteOptions(true);}}})}
                                 </div>
                             </div>
 
@@ -1384,16 +1294,13 @@ const Chats = () => {
                                             {/* Кнопка записи аудио */}
                                             <div className="relative">
                                                 <button
-                                                    onMouseDown={startRecording}
-                                                    onMouseUp={stopRecording}
-                                                    onTouchStart={startRecording}
-                                                    onTouchEnd={stopRecording}
+                                                    type="button" disabled={recordingStarting} title={isRecording?"Завершить и отправить":"Записать голосовое"} aria-label={isRecording?"Завершить и отправить":"Записать голосовое"} onClick={()=>isRecording?stopRecording():void startRecording()}
                                                     className={`p-2 rounded-full ${isRecording
                                                         ? 'bg-red-100 dark:bg-red-900/20 animate-pulse'
                                                         : 'hover:bg-gray-100 dark:hover:bg-gray-700'
                                                         }`}
                                                 >
-                                                    <Mic className={`w-5 h-5 ${isRecording ? 'text-red-600' : 'text-gray-500'}`} />
+                                                    {isRecording?<SendHorizonal className="w-5 h-5 text-red-500"/>:<Mic className="w-5 h-5 text-gray-500"/>}
                                                 </button>
 
                                                 {showCancelRecording && (

@@ -14,6 +14,7 @@ const registerChatActions=({app,db,verifyToken,notifyClients,getChatParticipants
     if(!rows.length)try{await db.query('ALTER TABLE '+table+' ADD COLUMN '+col+' '+def);}catch(e){if(e.code!=='ER_DUP_FIELDNAME')throw e;}
    }
   }
+  await db.query("CREATE TABLE IF NOT EXISTS sb_chat_language_cache (cache_key CHAR(64) CHARACTER SET ascii PRIMARY KEY,result JSON NOT NULL,created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP) ENGINE=InnoDB");
   await db.query("CREATE TABLE IF NOT EXISTS sb_hidden_dialogs (user_id BIGINT UNSIGNED NOT NULL, peer_id BIGINT UNSIGNED NOT NULL, last_message_id BIGINT UNSIGNED NOT NULL DEFAULT 0, hidden_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY(user_id,peer_id)) ENGINE=InnoDB");
   await db.query("CREATE TABLE IF NOT EXISTS chat_custom_reactions (id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY, owner_id BIGINT UNSIGNED NOT NULL, name VARCHAR(60) NOT NULL, pack_name VARCHAR(80) NOT NULL, mime VARCHAR(32) NOT NULL, image MEDIUMBLOB NOT NULL, visibility VARCHAR(16) NOT NULL DEFAULT 'private', group_id BIGINT UNSIGNED NULL, active BOOLEAN NOT NULL DEFAULT TRUE, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP, KEY(owner_id), KEY(group_id)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
   await db.query("CREATE TABLE IF NOT EXISTS chat_message_receipts (scope VARCHAR(8) CHARACTER SET ascii NOT NULL, chat_id BIGINT UNSIGNED NOT NULL, message_id BIGINT UNSIGNED NOT NULL, user_id BIGINT UNSIGNED NOT NULL, delivered_at DATETIME NOT NULL, read_at DATETIME NULL, PRIMARY KEY(scope,chat_id,message_id,user_id), KEY(scope,chat_id,message_id)) ENGINE=InnoDB");
@@ -28,6 +29,7 @@ const registerChatActions=({app,db,verifyToken,notifyClients,getChatParticipants
  };
  const visible=async(scope,chatId,userId,id)=>{if(await validateChatReply(db,scope,chatId,userId,id)===false)throw fail(404,'Сообщение недоступно');};
  const route=fn=>async(req,res)=>{try{await ensure();await fn(req,res,positive(req.user.id));}catch(e){if(!e.status)console.error('Chat actions:',e);res.status(e.status||500).json({message:e.status?e.message:'Ошибка операции с сообщением'});}};
+ require('./chat-language.cjs').registerLanguage({app,db,verifyToken,route,access,visible,scopeInfo,positive});
  const sendEvent=(type,data,ids)=>{if(ids.length)notifyClients({type,data:{...data,recipientIds:ids}});};
 
  // Personal list preference, independent of friendship, peer availability and shared message history.

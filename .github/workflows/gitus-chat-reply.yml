@@ -56,6 +56,10 @@ jobs:
           node deploy/test-gitus-guest-history.cjs
           node deploy/apply-gitus-guest-history.mjs
           node deploy/apply-gitus-hidden-dialogs.mjs
+          node deploy/apply-gitus-chat-language.mjs
+          node deploy/test-gitus-chat-language.cjs
+          python3 -m py_compile backend/transcribe-voice.py
+          bash -n deploy/install-gitus-voice-engine.sh
           node deploy/test-gitus-chat-reply.mjs
           node deploy/test-gitus-chat-actions.cjs
           node deploy/apply-gitus-chat-reply.mjs
