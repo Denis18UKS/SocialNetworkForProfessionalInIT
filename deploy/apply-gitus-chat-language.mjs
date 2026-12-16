@@ -17,11 +17,18 @@ function routeVoiceMedia(s,scope){
  const source=ts.createSourceFile("Chat.tsx",s,ts.ScriptTarget.Latest,true,ts.ScriptKind.TSX);
  const candidates=[];
  function walk(node){
-  if(ts.isJsxExpression(node)&&node.expression){
+  if(ts.isJsxExpression(node)&&node.expression&&!ts.isJsxAttribute(node.parent)){
+   // The expression must be inside the message callback; never wrap messages.map itself.
+   let inMessage=false;
+   for(let p=node.parent;p;p=p.parent){
+    if((ts.isArrowFunction(p)||ts.isFunctionExpression(p)||ts.isFunctionDeclaration(p))&&p.parameters.some(param=>ts.isIdentifier(param.name)&&param.name.text==="msg")){inMessage=true;break;}
+   }
+   if(inMessage){
    const expr=node.expression.getText(source);
    if(/\bmsg\s*(?:\?\.|\.)\s*(?:media|file_path)\b/.test(expr)&&
       /VoiceMessageBubble|ChatVoiceMessage|renderDownloadLink|<video\b|<audio\b|render\w*Media|render\w*Attachment|<\w*(?:Media|Attachment)\w*\b/i.test(expr)){
     candidates.push(node);
+   }
    }
   }
   ts.forEachChild(node,walk);
@@ -30,7 +37,7 @@ function routeVoiceMedia(s,scope){
  // Prefer the outer JSX expression enclosing a voice renderer, not its inner src attribute.
  const direct=candidates.filter(n=>/\b(?:VoiceMessageBubble|ChatVoiceMessage)\b/.test(n.expression.getText(source)));
  const pool=direct.length?direct:candidates;
- const outer=pool.filter(n=>!pool.some(other=>other!==n&&other.pos<=n.pos&&other.end>=n.end));
+ const outer=pool.filter(n=>!pool.some(other=>other!==n&&n.pos<=other.pos&&n.end>=other.end));
  if(outer.length!==1){
   const hints=s.split("\n").map((line,i)=>({line,i:i+1})).filter(x=>/VoiceMessageBubble|ChatVoiceMessage|msg\.(?:media|file_path)|render\w*(?:Media|Attachment)/i.test(x.line)).slice(0,30);
   throw Error(scope+" could not identify unique media JSX block ("+outer.length+"). Source hints:\n"+hints.map(x=>x.i+": "+x.line.trim().slice(0,240)).join("\n"));
@@ -132,10 +139,11 @@ for(const [media,condition] of [
  ['const attachment = msg.file_path ?? msg.media;',"if (isVideoFile(ext))"],
  ['const {media,file_path} = msg;',"if (ext === 'mp4' || ext === 'webm')"]
 ]){
- const input='const render = () => <div>{Boolean(msg.media || msg.file_path) && (()=>{'+media+' const ext = "webm"; '+condition+' { return <video/>; } return <VoiceMessageBubble src={"voice"}/>;})()}</div>;';
+ const input='const render = () => <div>{messages.map(msg => <div>{Boolean(msg.media || msg.file_path) && (()=>{'+media+' const ext = "webm"; '+condition+' { return <video/>; } return <VoiceMessageBubble src={"voice"}/>;})()}</div>)}</div>;';
  const output=routeVoiceMedia(input,'personal');
  assert(output.includes(condition+' { return <video/>; }'));
  assert(output.indexOf('GITUS_VOICE_MEDIA_FIRST')<output.indexOf(condition));
+ assert(output.indexOf('messages.map(msg =>')<output.indexOf('GITUS_VOICE_MEDIA_FIRST'));
  assert(output.includes('<ChatVoiceMessage src={voiceAssetUrl(msg.media || msg.file_path)} scope="personal"'));
  assert(output.includes('<VoiceMessageBubble src={"voice"}/>'));
  assert.equal(routeVoiceMedia(output,'personal'),output);
