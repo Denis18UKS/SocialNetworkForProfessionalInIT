@@ -103,6 +103,33 @@ jobs:
             grep -Fq 'languageView.text(msg)' "$f"
             ! grep -Fq 'onMouseDown={startRecording}' "$f"
           done
+          # Run the entire patch again from a pre-upgrade fixture where the media block
+          # is delegated to an unknown renderer, as observed on live deployments.
+          for f in src/pages/Chats.tsx src/pages/GroupChats.tsx backend/platform-guests.cjs; do
+            git show da0c2b36c35008990e85d82416504b20371ef4de:"$f" > "$fixture/$f"
+          done
+          node --input-type=module - "$fixture" <<'JS'
+          import fs from 'node:fs';
+          import ts from 'typescript';
+          for (const name of ['Chats','GroupChats']) {
+            const p=process.argv[2]+'/src/pages/'+name+'.tsx';
+            let s=fs.readFileSync(p,'utf8');
+            const ast=ts.createSourceFile(p,s,ts.ScriptTarget.Latest,true,ts.ScriptKind.TSX);
+            const nodes=[];
+            function walk(n){if(ts.isJsxExpression(n)&&n.expression&&n.expression.getText(ast).includes('<VoiceMessageBubble')&&n.expression.getText(ast).includes('const mediaPath = msg.media'))nodes.push(n);ts.forEachChild(n,walk);}
+            walk(ast);
+            if(!nodes.length)throw Error('Missing fixture media block');
+            const n=nodes.sort((a,b)=>(a.end-a.pos)-(b.end-b.pos))[0];
+            s=s.slice(0,n.getStart(ast))+'{unknownAttachmentRenderer(msg)}'+s.slice(n.end);
+            fs.writeFileSync(p,s);
+          }
+          JS
+          (cd "$fixture" && node "$GITHUB_WORKSPACE/deploy/apply-gitus-chat-language.mjs")
+          for f in "$fixture"/src/pages/*.tsx; do
+            grep -Fq 'GITUS_VOICE_MEDIA_FIRST' "$f"
+            grep -Fq 'unknownAttachmentRenderer(msg)' "$f"
+            grep -Fq 'languageView.text(msg)' "$f"
+          done
           rm -rf "$fixture"
       - name: Generate web administration panel
         run: |

@@ -14,42 +14,48 @@ function normalizeVoiceTextGate(s){
 }
 function routeVoiceMedia(s,scope){
  if(s.includes("// GITUS_VOICE_MEDIA_FIRST")||s.includes("/* GITUS_VOICE_MEDIA_FIRST */"))return s;
+ // The message-text gate is already normalized by the language patch. It is
+ // independent of how any previous deployment implemented attachments.
+ const gate='{Boolean(!msg.sticker_id || msg.is_deleted) && Boolean(msg.message) && Boolean(!isVoiceMessage(msg)) && (';
+ const at=s.indexOf(gate);
+ if(at<0||s.indexOf(gate,at+gate.length)>=0)throw Error(scope+" normalized message gate missing or ambiguous");
  const source=ts.createSourceFile("Chat.tsx",s,ts.ScriptTarget.Latest,true,ts.ScriptKind.TSX);
  const candidates=[];
  function walk(node){
-  if(ts.isJsxExpression(node)&&node.expression&&!ts.isJsxAttribute(node.parent)){
-   // The expression must be inside the message callback; never wrap messages.map itself.
+  if(ts.isJsxExpression(node)&&node.expression&&!ts.isJsxAttribute(node.parent)&&node.getStart(source)>at){
    let inMessage=false;
    for(let p=node.parent;p;p=p.parent){
     if((ts.isArrowFunction(p)||ts.isFunctionExpression(p)||ts.isFunctionDeclaration(p))&&p.parameters.some(param=>ts.isIdentifier(param.name)&&param.name.text==="msg")){inMessage=true;break;}
    }
    if(inMessage){
-   const expr=node.expression.getText(source);
-   if(/\bmsg\s*(?:\?\.|\.)\s*(?:media|file_path)\b/.test(expr)&&
-      /VoiceMessageBubble|ChatVoiceMessage|renderDownloadLink|<video\b|<audio\b|render\w*Media|render\w*Attachment|<\w*(?:Media|Attachment)\w*\b/i.test(expr)){
-    candidates.push(node);
-   }
+    const expr=node.expression.getText(source);
+    if((/\bmsg\s*(?:\?\.|\.)\s*(?:media|file_path)\b/.test(expr)&&/VoiceMessageBubble|ChatVoiceMessage|renderDownloadLink|<video\b|<audio\b|render\w*Media|render\w*Attachment|<\w*(?:Media|Attachment)\w*\b/i.test(expr))||
+       /\brender\w*(?:Media|Attachment)\w*\(\s*msg\s*[,)]/i.test(expr)){
+     candidates.push(node);
+    }
    }
   }
   ts.forEachChild(node,walk);
  }
  walk(source);
- // Prefer the outer JSX expression enclosing a voice renderer, not its inner src attribute.
  const direct=candidates.filter(n=>/\b(?:VoiceMessageBubble|ChatVoiceMessage)\b/.test(n.expression.getText(source)));
  const pool=direct.length?direct:candidates;
- const outer=pool.filter(n=>!pool.some(other=>other!==n&&n.pos<=other.pos&&n.end>=other.end));
- if(outer.length!==1){
-  const hints=s.split("\n").map((line,i)=>({line,i:i+1})).filter(x=>/VoiceMessageBubble|ChatVoiceMessage|msg\.(?:media|file_path)|render\w*(?:Media|Attachment)/i.test(x.line)).slice(0,30);
-  throw Error(scope+" could not identify unique media JSX block ("+outer.length+"). Source hints:\n"+hints.map(x=>x.i+": "+x.line.trim().slice(0,240)).join("\n"));
- }
- const node=outer[0],expr=node.expression;
- const replacement=`/* GITUS_VOICE_MEDIA_FIRST */ isVoiceMessage(msg) ? (!msg.is_deleted && Boolean(msg.media || msg.file_path) ? (
+ const outer=pool.filter(n=>!pool.some(other=>other!==n&&other.pos<=n.pos&&other.end>=n.end));
+ // If the previous attachment renderer is recognizable, hide it for voice
+ // only. Otherwise leave it intact; the dedicated voice block still works.
+ if(outer.length===1){
+  const expr=outer[0].expression;
+  s=s.slice(0,expr.getStart(source))+'!isVoiceMessage(msg) && ('+expr.getText(source)+')'+s.slice(expr.end);
+ }else console.log(scope+": legacy attachment renderer left unchanged ("+outer.length+" candidates); independent voice block enabled");
+ const block=`{/* GITUS_VOICE_MEDIA_FIRST */}
+ {isVoiceMessage(msg) && !msg.is_deleted && Boolean(msg.media || msg.file_path) ? (
  <div className="mt-2 min-w-0">
  <ChatVoiceMessage src={voiceAssetUrl(msg.media || msg.file_path)} scope="${scope}" chatId={Number(chatId)} messageId={msg.id} />
  <a className="mt-1 inline-block text-xs underline opacity-75" href={voiceAssetUrl(msg.media || msg.file_path)} download={msg.file_name || "voice-message"} target="_blank" rel="noopener noreferrer">Скачать аудио</a>
  </div>
- ) : null) : (${expr.getText(source)})`;
- const out='import {assetUrl as voiceAssetUrl} from "@/lib/settings";\n'+s.slice(0,expr.getStart(source))+replacement+s.slice(expr.end);
+ ) : null}
+ `;
+ const out='import {assetUrl as voiceAssetUrl} from "@/lib/settings";\n'+s.slice(0,at)+block+s.slice(at);
  const parsed=ts.createSourceFile("Chat.tsx",out,ts.ScriptTarget.Latest,true,ts.ScriptKind.TSX);
  if(parsed.parseDiagnostics.length>source.parseDiagnostics.length)throw Error(scope+" voice media JSX syntax check failed");
  return out;
@@ -133,19 +139,21 @@ for(const gate of [
  assert(!result.includes('revealedVoiceTextIds'));
  assert(result.endsWith('</div>\n)}'));
 }
-for(const [media,condition] of [
- ['const mediaPath = msg.media || msg.file_path || ""; const mediaUrl = assetUrl(mediaPath);',"if (['mp4', 'webm', 'ogg'].includes(ext))"],
- ['const path = msg.media || msg.file_path; const url = getMediaUrl(path);',"if (['webm','mp4','mov','mkv'].includes(ext) && !isVoiceMessage(msg))"],
- ['const attachment = msg.file_path ?? msg.media;',"if (isVideoFile(ext))"],
- ['const {media,file_path} = msg;',"if (ext === 'mp4' || ext === 'webm')"]
+const messageGate='{Boolean(!msg.sticker_id || msg.is_deleted) && Boolean(msg.message) && Boolean(!isVoiceMessage(msg)) && (<div className="space-y-1"><ChatMessageText text={expression ? msg.message : languageView.text(msg)} /></div>)}';
+for(const attachment of [
+ '{Boolean(msg.media || msg.file_path) && (()=>{const mediaPath=msg.media; if(isVideoFile(ext))return <video/>;return <VoiceMessageBubble src={mediaPath}/>;})()}',
+ '{renderMessageMedia(msg)}',
+ '{someUnknownAttachmentRenderer(msg)}',
+ ''
 ]){
- const input='const render = () => <div>{messages.map(msg => <div>{Boolean(msg.media || msg.file_path) && (()=>{'+media+' const ext = "webm"; '+condition+' { return <video/>; } return <VoiceMessageBubble src={"voice"}/>;})()}</div>)}</div>;';
+ const input='const render=()=> <div>{messages.map(msg => <div>'+messageGate+attachment+'</div>)}</div>;';
  const output=routeVoiceMedia(input,'personal');
- assert(output.includes(condition+' { return <video/>; }'));
- assert(output.indexOf('GITUS_VOICE_MEDIA_FIRST')<output.indexOf(condition));
  assert(output.indexOf('messages.map(msg =>')<output.indexOf('GITUS_VOICE_MEDIA_FIRST'));
  assert(output.includes('<ChatVoiceMessage src={voiceAssetUrl(msg.media || msg.file_path)} scope="personal"'));
- assert(output.includes('<VoiceMessageBubble src={"voice"}/>'));
+ assert(output.includes(messageGate));
+ if(attachment.includes('someUnknownAttachmentRenderer'))assert(output.includes(attachment));
+ if(attachment.includes('renderMessageMedia'))assert(output.includes('!isVoiceMessage(msg) && (renderMessageMedia(msg))'));
+ if(attachment.includes('VoiceMessageBubble'))assert(output.includes('!isVoiceMessage(msg) && (Boolean(msg.media'));
  assert.equal(routeVoiceMedia(output,'personal'),output);
  assert.equal(ts.createSourceFile("fixture.tsx",output,ts.ScriptTarget.Latest,true,ts.ScriptKind.TSX).parseDiagnostics.length,0);
 }
