@@ -21,6 +21,7 @@ on:
       - "admin-desktop/**"
       - "backend/server.js"
       - "deploy/*gitus-chat*"
+      - "deploy/install-gitus-voice-engine.sh"
       - "deploy/apply-gitus-cparty-sound.mjs"
       - "deploy/install-chat-emoji-assets.sh"
       - "deploy/*gitus-expression-library*"

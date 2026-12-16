@@ -1,4 +1,16 @@
 import fs from 'node:fs';
+import assert from 'node:assert/strict';
+function normalizeVoiceTextGate(s){
+ const marker='<ChatMessageText text={expression ? msg.message : languageView.text(msg)}';
+ const textPos=s.indexOf(marker);
+ if(textPos<0)throw Error('Missing language message renderer');
+ const divPos=s.lastIndexOf('<div className="space-y-1',textPos);
+ if(divPos<0||textPos-divPos>500)throw Error('Missing language message wrapper');
+ const prefix=s.slice(0,divPos);
+ const match=prefix.match(/\{([^{}]+?)\s*&&\s*\(\s*$/);
+ if(!match||!/\bmsg\.message\b/.test(match[1]))throw Error('Unrecognized message gate near language renderer: '+prefix.slice(-250));
+ return s.slice(0,match.index)+'{Boolean(!msg.sticker_id || msg.is_deleted) && Boolean(msg.message) && Boolean(!isVoiceMessage(msg)) && (\n                                                    '+s.slice(divPos);
+}
 function patchPage(s,scope){
  if(s.includes("GITUS_CHAT_LANGUAGE_V2"))return s.replace("useEffect(()=>()=>{recordingGeneration.current++;recordingCancelledRef.current=true;const recorder=mediaRecorder.current;if(recorder&&recorder.state!==\"inactive\")recorder.stop();recordingStream.current?.getTracks().forEach(t=>t.stop());if(timerRef.current)clearInterval(timerRef.current);recordingBusy.current=false;},[chatId]);","useEffect(()=>{setRecordingStarting(false);setIsRecording(false);setShowCancelRecording(false);setRecordingTime(0);return()=>{recordingGeneration.current++;recordingCancelledRef.current=true;const recorder=mediaRecorder.current;mediaRecorder.current=null;if(recorder&&recorder.state!==\"inactive\")recorder.stop();recordingStream.current?.getTracks().forEach(t=>t.stop());recordingStream.current=null;if(timerRef.current)clearInterval(timerRef.current);recordingBusy.current=false;};},[chatId]);");
  const req=(a,b)=>{if(typeof a==="string"?!s.includes(a):!a.test(s))throw Error(scope+" language patch missing "+a);s=s.replace(a,b);};
@@ -57,13 +69,28 @@ function patchPage(s,scope){
  req(/<ChatMessageText text=\{expression \? msg\.message : translatedMessages\[msg.id\] \|\| msg.message\} largeEmoji=\{expression && !msg.sticker_id\} \/>/,'<ChatMessageText text={expression ? msg.message : languageView.text(msg)} largeEmoji={expression && !msg.sticker_id} />');
  req(/\{!expression && (?:Boolean\(messageTranscriptions\[msg.id\]\)|messageTranscriptions\[msg.id\]) && \(\s*<div[^>]*>Как читать: \{messageTranscriptions\[msg.id\]\}<\/div>\s*\)\}/,'');
  req(/\{!expression && (?:Boolean\(translatedMessages\[msg.id\]\)|translatedMessages\[msg.id\]) && translatedMessages\[msg.id\] !== msg.message && \(\s*<div[^>]*><ChatMessageText text=\{msg.message\} \/><\/div>\s*\)\}/,'');
- req(/\(!isVoiceMessage\(msg\) \|\| revealedVoiceTextIds\[msg.id\]\)/,'(!isVoiceMessage(msg))');
- req(/if \(\['mp4', 'webm', 'ogg'\]\.includes\(ext\)\)/,"if (!isVoiceMessage(msg) && ['mp4', 'webm', 'ogg'].includes(ext))");
- req(/if \(\['mp3', 'wav', 'ogg'\]\.includes\(ext\)\)/,"if (isVoiceMessage(msg) || ['mp3', 'wav', 'ogg', 'm4a', 'aac', 'opus'].includes(ext))");
+ s=normalizeVoiceTextGate(s);
+ req(/if\s*\(\s*(?:!isVoiceMessage\(msg\)\s*&&\s*)?\[\s*['"]mp4['"]\s*,\s*['"]webm['"]\s*,\s*['"]ogg['"]\s*\]\.includes\(ext\)(?:\s*&&\s*!isVoiceMessage\(msg\))?\s*\)/,"if (!isVoiceMessage(msg) && ['mp4', 'webm', 'ogg'].includes(ext))");
+ req(/if\s*\(\s*(?:isVoiceMessage\(msg\)\s*\|\|\s*)?\[\s*['"]mp3['"]\s*,\s*['"]wav['"]\s*,\s*['"]ogg['"](?:\s*,\s*['"](?:m4a|aac|opus|webm|mp4)['"])*\s*\]\.includes\(ext\)(?:\s*\|\|\s*isVoiceMessage\(msg\))?\s*\)/,"if (isVoiceMessage(msg) || ['mp3', 'wav', 'ogg', 'm4a', 'aac', 'opus'].includes(ext))");
  req(/<VoiceMessageBubble\b[\s\S]*?\/>/,`<ChatVoiceMessage src={mediaUrl} scope="${scope}" chatId={Number(chatId)} messageId={msg.id} />`);
  req("actions.render({onReply:", "actions.render({onOriginal:languageView.toggle,canOriginal:languageView.canToggle,showingOriginal:languageView.showingOriginal,onReply:");
  return 'import {useChatLanguage} from "@/lib/chat-language";\nimport ChatVoiceMessage from "@/components/ChatVoiceMessage";\n// GITUS_CHAT_LANGUAGE_V2\n'+s;
 }
 function guest(s){if(s.includes("GITUS_CHAT_LANGUAGE_GUEST"))return s;const anchor="   if(method==='GET'||method==='HEAD'){";if(!s.includes(anchor))throw Error("guest anchor");return s.replace(anchor,"   // GITUS_CHAT_LANGUAGE_GUEST\n   if(method==='POST'&&['/chat-actions/translate-message','/chat-actions/transcribe-voice'].includes(path)){await rate(uid,'chat-language',60,90);return next();}\n"+anchor);}
+// Check the known VPS wrapper variants even when the checkout is already patched.
+for(const gate of [
+ 'msg.message && (!isVoiceMessage(msg) || revealedVoiceTextIds[msg.id])',
+ 'Boolean(!msg.sticker_id || msg.is_deleted) && Boolean(msg.message) && Boolean(!isVoiceMessage(msg) || revealedVoiceTextIds[msg.id])',
+ 'Boolean(!msg.sticker_id || msg.is_deleted) && Boolean(msg.message) && (!isVoiceMessage(msg) || Boolean(revealedVoiceTextIds[msg.id]))',
+ 'Boolean(!msg.sticker_id || msg.is_deleted) && msg.message',
+ 'Boolean(!msg.sticker_id || msg.is_deleted) && Boolean(msg.message) && !isVoiceMessage(msg)'
+]){
+ const fixture='{'+gate+' && (\n<div className="space-y-1 text-sm"><ChatMessageText text={expression ? msg.message : languageView.text(msg)} /></div>\n)}';
+ const result=normalizeVoiceTextGate(fixture);
+ assert(result.startsWith('{Boolean(!msg.sticker_id || msg.is_deleted) && Boolean(msg.message) && Boolean(!isVoiceMessage(msg)) && ('));
+ assert(!result.includes('revealedVoiceTextIds'));
+ assert(result.endsWith('</div>\n)}'));
+}
+console.log('Voice text gate compatibility checks passed');
 for(const [p,scope] of [['src/pages/Chats.tsx','personal'],['src/pages/GroupChats.tsx','group']])fs.writeFileSync(p,patchPage(fs.readFileSync(p,'utf8'),scope));
 const p='backend/platform-guests.cjs';fs.writeFileSync(p,guest(fs.readFileSync(p,'utf8')));
