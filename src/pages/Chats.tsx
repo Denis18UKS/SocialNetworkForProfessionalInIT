@@ -1128,6 +1128,13 @@ const Chats = () => {
                                                 {Boolean(msg.media || msg.file_path) && (() => {
                                                     const mediaPath = msg.media || msg.file_path || "";
                                                     const mediaUrl = `http://localhost:5000${mediaPath}`;
+                                                    // GITUS_VOICE_MEDIA_FIRST
+                                                    if (isVoiceMessage(msg)) return msg.is_deleted ? null : (
+                                                        <div className="mt-2 min-w-0">
+                                                            <ChatVoiceMessage src={mediaUrl} scope="personal" chatId={Number(chatId)} messageId={msg.id} />
+                                                            <a className="mt-1 inline-block text-xs underline opacity-75" href={mediaUrl} download={msg.file_name || "voice-message"} target="_blank" rel="noopener noreferrer">Скачать аудио</a>
+                                                        </div>
+                                                    );
                                                     const ext = mediaPath.split('.').pop()?.toLowerCase() || '';
                                                     const fileSize = msg.file_size ? formatFileSize(Number(msg.file_size)) : null;
 

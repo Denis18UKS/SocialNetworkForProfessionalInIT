@@ -75,6 +75,31 @@ jobs:
           node deploy/apply-gitus-cparty-sound.mjs
           for f in admin-desktop/renderer/*.js; do node --check "$f"; done
           git diff --exit-code
+      - name: Test full language patch against pre-language chat pages
+        run: |
+          git fetch --no-tags --depth=1 origin da0c2b36c35008990e85d82416504b20371ef4de
+          fixture=$(mktemp -d)
+          mkdir -p "$fixture/src/pages" "$fixture/backend"
+          for f in src/pages/Chats.tsx src/pages/GroupChats.tsx backend/platform-guests.cjs; do
+            git show da0c2b36c35008990e85d82416504b20371ef4de:"$f" > "$fixture/$f"
+          done
+          # The live media filter differs from the canonical old checkout.
+          python3 - "$fixture" <<'PY'
+          import sys,pathlib
+          for p in (pathlib.Path(sys.argv[1])/'src/pages').glob('*.tsx'):
+              s=p.read_text()
+              old="['mp4', 'webm', 'ogg'].includes(ext)"
+              assert old in s, p
+              p.write_text(s.replace(old,"['webm','mp4','mov','mkv'].includes(ext)"))
+          PY
+          (cd "$fixture" && node "$GITHUB_WORKSPACE/deploy/apply-gitus-chat-language.mjs")
+          for f in "$fixture"/src/pages/*.tsx; do
+            grep -Fq 'GITUS_VOICE_MEDIA_FIRST' "$f"
+            grep -Fq "['webm','mp4','mov','mkv'].includes(ext)" "$f"
+            grep -Fq 'languageView.text(msg)' "$f"
+            ! grep -Fq 'onMouseDown={startRecording}' "$f"
+          done
+          rm -rf "$fixture"
       - name: Generate web administration panel
         run: |
           node deploy/apply-cinema-desktop-format-v1.mjs
