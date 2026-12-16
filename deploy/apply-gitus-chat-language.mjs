@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 function patchPage(s,scope){
- if(s.includes("GITUS_CHAT_LANGUAGE_V2"))return s;
+ if(s.includes("GITUS_CHAT_LANGUAGE_V2"))return s.replace("useEffect(()=>()=>{recordingGeneration.current++;recordingCancelledRef.current=true;const recorder=mediaRecorder.current;if(recorder&&recorder.state!==\"inactive\")recorder.stop();recordingStream.current?.getTracks().forEach(t=>t.stop());if(timerRef.current)clearInterval(timerRef.current);recordingBusy.current=false;},[chatId]);","useEffect(()=>{setRecordingStarting(false);setIsRecording(false);setShowCancelRecording(false);setRecordingTime(0);return()=>{recordingGeneration.current++;recordingCancelledRef.current=true;const recorder=mediaRecorder.current;mediaRecorder.current=null;if(recorder&&recorder.state!==\"inactive\")recorder.stop();recordingStream.current?.getTracks().forEach(t=>t.stop());recordingStream.current=null;if(timerRef.current)clearInterval(timerRef.current);recordingBusy.current=false;};},[chatId]);");
  const req=(a,b)=>{if(typeof a==="string"?!s.includes(a):!a.test(s))throw Error(scope+" language patch missing "+a);s=s.replace(a,b);};
  // keep older state and setters in place for live patches, but no longer use their translation effect.
  const st=s.indexOf("    const startRecording = async () => {"),en=s.indexOf("    const cancelRecording = () => {",st);if(st<0||en<0)throw Error("recording anchors");
@@ -9,7 +9,7 @@ function patchPage(s,scope){
     const recordingBusy=useRef(false);
     const recordingStream=useRef<MediaStream|null>(null);
     const [recordingStarting,setRecordingStarting]=useState(false);
-    useEffect(()=>()=>{recordingGeneration.current++;recordingCancelledRef.current=true;const recorder=mediaRecorder.current;if(recorder&&recorder.state!=="inactive")recorder.stop();recordingStream.current?.getTracks().forEach(t=>t.stop());if(timerRef.current)clearInterval(timerRef.current);recordingBusy.current=false;},[chatId]);
+    useEffect(()=>{setRecordingStarting(false);setIsRecording(false);setShowCancelRecording(false);setRecordingTime(0);return()=>{recordingGeneration.current++;recordingCancelledRef.current=true;const recorder=mediaRecorder.current;mediaRecorder.current=null;if(recorder&&recorder.state!=="inactive")recorder.stop();recordingStream.current?.getTracks().forEach(t=>t.stop());recordingStream.current=null;if(timerRef.current)clearInterval(timerRef.current);recordingBusy.current=false;};},[chatId]);
     const startRecording = async () => {
         if(recordingBusy.current||!chatId)return;
         recordingBusy.current=true;setRecordingStarting(true);

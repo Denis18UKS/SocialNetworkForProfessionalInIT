@@ -283,7 +283,7 @@ const GroupChats = () => {
     const recordingBusy=useRef(false);
     const recordingStream=useRef<MediaStream|null>(null);
     const [recordingStarting,setRecordingStarting]=useState(false);
-    useEffect(()=>()=>{recordingGeneration.current++;recordingCancelledRef.current=true;const recorder=mediaRecorder.current;if(recorder&&recorder.state!=="inactive")recorder.stop();recordingStream.current?.getTracks().forEach(t=>t.stop());if(timerRef.current)clearInterval(timerRef.current);recordingBusy.current=false;},[chatId]);
+    useEffect(()=>{setRecordingStarting(false);setIsRecording(false);setShowCancelRecording(false);setRecordingTime(0);return()=>{recordingGeneration.current++;recordingCancelledRef.current=true;const recorder=mediaRecorder.current;mediaRecorder.current=null;if(recorder&&recorder.state!=="inactive")recorder.stop();recordingStream.current?.getTracks().forEach(t=>t.stop());recordingStream.current=null;if(timerRef.current)clearInterval(timerRef.current);recordingBusy.current=false;};},[chatId]);
     const startRecording = async () => {
         if(recordingBusy.current||!chatId)return;
         recordingBusy.current=true;setRecordingStarting(true);
