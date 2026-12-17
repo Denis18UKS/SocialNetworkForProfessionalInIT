@@ -146,7 +146,7 @@ function patchPage(s,scope){
  req("actions.render({onReply:", "actions.render({onOriginal:languageView.toggle,canOriginal:languageView.canToggle,showingOriginal:languageView.showingOriginal,onReply:");
  return 'import {useChatLanguage} from "@/lib/chat-language";\nimport ChatVoiceMessage from "@/components/ChatVoiceMessage";\n// GITUS_CHAT_LANGUAGE_V2\n'+s;
 }
-function guest(s){if(s.includes("GITUS_CHAT_LANGUAGE_GUEST"))return s;const anchor="   if(method==='GET'||method==='HEAD'){";if(!s.includes(anchor))throw Error("guest anchor");return s.replace(anchor,"   // GITUS_CHAT_LANGUAGE_GUEST\n   if(method==='POST'&&['/chat-actions/translate-message','/chat-actions/transcribe-voice'].includes(path)){await rate(uid,'chat-language',60,90);return next();}\n"+anchor);}
+function guest(s){if(s.includes("GITUS_CHAT_LANGUAGE_GUEST"))return s.replace("['/chat-actions/translate-message','/chat-actions/transcribe-voice'].includes(path)","['/chat-actions/translate-message','/chat-actions/transcribe-voice','/chat-actions/voice-waveform'].includes(path)");const anchor="   if(method==='GET'||method==='HEAD'){";if(!s.includes(anchor))throw Error("guest anchor");return s.replace(anchor,"   // GITUS_CHAT_LANGUAGE_GUEST\n   if(method==='POST'&&['/chat-actions/translate-message','/chat-actions/transcribe-voice','/chat-actions/voice-waveform'].includes(path)){await rate(uid,'chat-language',60,90);return next();}\n"+anchor);}
 // Check the known VPS wrapper variants even when the checkout is already patched.
 for(const gate of [
  'msg.message && (!isVoiceMessage(msg) || revealedVoiceTextIds[msg.id])',

@@ -3,6 +3,7 @@ import numpy as np
 from faster_whisper import WhisperModel
 
 source=sys.argv[1]
+model_path=sys.argv[2] if len(sys.argv)>2 else '/opt/socialbird-language/model'
 stage='decode'
 try:
     with open(source,'rb') as f:
@@ -32,10 +33,14 @@ try:
             sys.exit('VOICE_TOO_LONG')
         if audio.size==0:
             raise ValueError('audio track empty')
+        # Conservative peak gain for quiet recordings; preserve silence.
+        peak=float(np.max(np.abs(audio)))
+        if 0.0005<peak<0.15:
+            audio=np.clip(audio*min(6.0,0.65/peak),-1,1)
         stage='model-load'
-        model=WhisperModel('/opt/socialbird-language/model',device='cpu',compute_type='int8',cpu_threads=2,local_files_only=True)
+        model=WhisperModel(model_path,device='cpu',compute_type='int8',cpu_threads=2,local_files_only=True)
         stage='recognition'
-        segments,info=model.transcribe(audio,beam_size=3,vad_filter=True,condition_on_previous_text=False)
+        segments,info=model.transcribe(audio,beam_size=5,vad_filter=True,vad_parameters={'min_silence_duration_ms':350,'speech_pad_ms':250},condition_on_previous_text=False,temperature=0.0)
         text=' '.join(s.text.strip() for s in segments).strip()
         print(json.dumps({'text':text,'language':info.language},ensure_ascii=False))
 except Exception as error:
