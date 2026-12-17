@@ -1,10 +1,12 @@
 import {fitChatMenu} from "@/lib/chat-menu-layout.mjs";
+import {assetUrl} from "@/lib/settings";
+import {isNativeAndroidApp} from "@/lib/screen-share";
 import ChatMessageText from "@/components/ChatMessageText";
 import StickerBubble from "@/components/StickerBubble";
 import {useEffect,useLayoutEffect,useRef,useState} from "react";
 import type {MouseEvent,TouchEvent,ReactNode} from "react";
 import {createPortal} from "react-dom";
-import {Reply,Forward,Pencil,Copy,Pin,Trash2,CheckSquare,SmilePlus,MoreHorizontal,X,Star,Search,Check,UserRound,Users,Send,ChevronLeft,Settings2,Plus} from "lucide-react";
+import {Reply,Forward,Pencil,Copy,Pin,Trash2,CheckSquare,SmilePlus,MoreHorizontal,X,Star,Search,Check,UserRound,Users,Send,ChevronLeft,Settings2,Plus,Download} from "lucide-react";
 import {toast} from "sonner";
 import {chatAction,reactionImageUrl,type Scope,type Reaction,type Destination,type CustomReaction} from "@/lib/chat-actions";
 import {emojiCode} from "@/lib/chat-emoji.mjs";
@@ -12,6 +14,30 @@ import {confirmDialog} from "@/lib/dialogs";
 const defaultQuick=["❤️","👍","😂","🔥","😮","💀"];
 type Msg={id:number;username?:string;user_id:number;message?:string;is_deleted?:boolean|number;sticker_id?:number|null;media?:string;file_path?:string;file_name?:string;forward_author?:string|null;edited_at?:string|null};
 type Menu={message:Msg;x:number;y:number};
+function voiceDownload(m:Msg):{url:string;name:string}|null{
+ if(m.is_deleted||m.sticker_id)return null;
+ const media=m.media||m.file_path||"",name=String(m.file_name||"");
+ if(!media||!/(voice|голос)/i.test(name)||!([media,name].some(v=>/\.(wav|webm|ogg|mp3|m4a|aac|opus|mp4)(?:$|[?#])/i.test(v))))return null;
+ try{const u=new URL(assetUrl(media),window.location.href);if(!["http:","https:"].includes(u.protocol))return null;return {url:u.href,name:name.replace(/[\\/\x00-\x1f]/g,"_")||"voice-message"};}catch{return null;}
+}
+function triggerDownload(url:string,name:string,external=false){
+ const link=document.createElement("a");link.href=url;link.download=name;
+ if(external){link.target="_blank";link.rel="noopener noreferrer";}
+ document.body.appendChild(link);link.click();link.remove();
+}
+async function downloadVoice(m:Msg){
+ const file=voiceDownload(m);if(!file)return;
+ // Native Android's DownloadListener accepts HTTPS URLs, not blob URLs.
+ if(isNativeAndroidApp()){triggerDownload(file.url,file.name,true);return;}
+ const controller=new AbortController(),timer=window.setTimeout(()=>controller.abort(),30000);
+ try{
+  const response=await fetch(file.url,{signal:controller.signal,credentials:"omit"});
+  if(!response.ok)throw Error("HTTP "+response.status);
+  const objectUrl=URL.createObjectURL(await response.blob());
+  triggerDownload(objectUrl,file.name);window.setTimeout(()=>URL.revokeObjectURL(objectUrl),60000);
+ }catch{toast.error("Не удалось скачать голосовое сообщение. Повторите попытку.");}
+ finally{window.clearTimeout(timer);}
+}
 const readKeys=(key:string,fallback:string[])=>{try{const a=JSON.parse(localStorage.getItem(key)||"null");return Array.isArray(a)?a.filter(x=>typeof x==="string").slice(0,60):fallback;}catch{return fallback;}};
 function ReactionIcon({value,name,large=false}:{value:string;name?:string|null;large?:boolean}){
  const custom=value.startsWith("c:");
@@ -106,7 +132,7 @@ export function useChatActions(scope:Scope,chatId:number,messages:Msg[],currentU
  const gestures=(m:Msg,onReply:()=>void)=>({
   tabIndex:0,
   onKeyDown:(e:React.KeyboardEvent<HTMLDivElement>)=>{if(e.target!==e.currentTarget)return;if(e.key==="ContextMenu"||(e.shiftKey&&e.key==="F10")){e.preventDefault();const b=e.currentTarget.getBoundingClientRect();show(m,b.right,b.top);}},
-  onContextMenu:(e:MouseEvent)=>{if((e.target as HTMLElement).closest("a,button,input,textarea,video,audio"))return;e.preventDefault();show(m,e.clientX,e.clientY);},
+  onContextMenu:(e:MouseEvent)=>{const target=e.target as Element;if(!target.closest("[data-voice-message]")&&target.closest("a,button,input,textarea,video,audio"))return;e.preventDefault();show(m,e.clientX,e.clientY);},
   onTouchStart:(e:TouchEvent)=>{if(e.touches.length!==1||(e.target as HTMLElement).closest("a,button,input,textarea,video,audio")){touch.current=null;return;}const t=e.touches[0];touch.current={x:t.clientX,y:t.clientY,t:Date.now()};},
   onTouchCancel:()=>{touch.current=null;},
   onTouchEnd:(e:TouchEvent)=>{const a=touch.current,t=e.changedTouches[0];touch.current=null;if(!a||!t)return;const dx=t.clientX-a.x,dy=t.clientY-a.y;if(Math.abs(dx)>55&&Math.abs(dy)<30)onReply();else if(Date.now()-a.t>550&&Math.abs(dx)<12&&Math.abs(dy)<12)show(m,t.clientX,t.clientY);}
@@ -117,7 +143,7 @@ export function useChatActions(scope:Scope,chatId:number,messages:Msg[],currentU
  const render=(opts:{onOriginal?:(id:number)=>void;canOriginal?:(id:number)=>boolean;showingOriginal?:(id:number)=>boolean;onReply:(id:number)=>void;onPin:(id:number)=>void;onDelete:(id:number)=>void})=><>
   {menu&&<ChatContextMenu menu={menu} onClose={()=>setMenu(null)}>
     <div className="flex flex-wrap gap-1 border-b border-border pb-2">{quick.map(k=><button key={k} className="rounded-lg p-1.5 hover:bg-accent" onClick={()=>void react(menu.message,k)}><ReactionIcon value={k}/></button>)}</div>
-    {([{label:"Добавить реакцию",Icon:SmilePlus,action:()=>setPicker(menu.message)},{label:"Ответить",Icon:Reply,action:()=>opts.onReply(menu.message.id)},{label:"Переслать",Icon:Forward,action:()=>setForward([menu.message])},{label:"Редактировать",Icon:Pencil,action:()=>beginEdit(menu.message),hide:Number(menu.message.user_id)!==Number(currentUserId)||Boolean(menu.message.sticker_id)},{label:opts.showingOriginal?.(menu.message.id)?"Показать перевод":"Показать оригинал",Icon:Copy,action:()=>opts.onOriginal?.(menu.message.id),hide:!opts.canOriginal?.(menu.message.id)},{label:"Копировать текст",Icon:Copy,action:()=>void navigator.clipboard.writeText(menu.message.message||""),hide:!menu.message.message},{label:"Закрепить / открепить",Icon:Pin,action:()=>opts.onPin(menu.message.id)},{label:"Выбрать сообщения",Icon:CheckSquare,action:()=>toggle(menu.message.id)},{label:"Удалить",Icon:Trash2,action:()=>opts.onDelete(menu.message.id),hide:Number(menu.message.user_id)!==Number(currentUserId)}]).filter(x=>!x.hide).map(({label,Icon,action})=><button key={label} type="button" className="flex w-full items-center gap-3 rounded-lg px-3 py-2 text-left text-sm hover:bg-accent" onClick={()=>{action();setMenu(null);}}><Icon className="h-4 w-4"/>{label}</button>)}
+    {([{label:"Добавить реакцию",Icon:SmilePlus,action:()=>setPicker(menu.message)},{label:"Ответить",Icon:Reply,action:()=>opts.onReply(menu.message.id)},{label:"Переслать",Icon:Forward,action:()=>setForward([menu.message])},{label:"Скачать голосовое сообщение",Icon:Download,action:()=>void downloadVoice(menu.message),hide:!voiceDownload(menu.message)},{label:"Редактировать",Icon:Pencil,action:()=>beginEdit(menu.message),hide:Number(menu.message.user_id)!==Number(currentUserId)||Boolean(menu.message.sticker_id)},{label:opts.showingOriginal?.(menu.message.id)?"Показать перевод":"Показать оригинал",Icon:Copy,action:()=>opts.onOriginal?.(menu.message.id),hide:!opts.canOriginal?.(menu.message.id)},{label:"Копировать текст",Icon:Copy,action:()=>void navigator.clipboard.writeText(menu.message.message||""),hide:!menu.message.message},{label:"Закрепить / открепить",Icon:Pin,action:()=>opts.onPin(menu.message.id)},{label:"Выбрать сообщения",Icon:CheckSquare,action:()=>toggle(menu.message.id)},{label:"Удалить",Icon:Trash2,action:()=>opts.onDelete(menu.message.id),hide:Number(menu.message.user_id)!==Number(currentUserId)}]).filter(x=>!x.hide).map(({label,Icon,action})=><button key={label} type="button" className="flex w-full items-center gap-3 rounded-lg px-3 py-2 text-left text-sm hover:bg-accent" onClick={()=>{action();setMenu(null);}}><Icon className="h-4 w-4"/>{label}</button>)}
   </ChatContextMenu>}
 
   {picker&&<ReactionLibrary scope={scope} chatId={chatId} userId={currentUserId} quick={quick} recent={recent} favorites={favorites} onCustomize={persist} onPick={k=>void react(picker,k)} onClose={()=>setPicker(null)}/>}

@@ -182,11 +182,12 @@ for(const attachment of [
 console.log('Voice media dispatch compatibility checks passed');
 console.log('Voice text gate compatibility checks passed');
 function compactPage(s){
- s=s.replace(/<ChatVoiceMessage\b[^>]*\/>/g,tag=>tag.includes("filename=")?tag:tag.replace(/\s*\/>$/,' filename={msg.file_name || undefined} />'));
+ s=s.replace(/(<ChatVoiceMessage\b[^>]*?)\s+filename=\{msg\.file_name \|\| undefined\}(\s*\/>)/g,"$1$2");
  s=s.replace(/(\s*<ChatVoiceMessage\b[^>]*\/>)\s*<a\b[^>]*\bdownload=\{msg\.file_name \|\| "voice-message"\}[^>]*>Скачать аудио<\/a>/g,"$1");
+ s=s.replace(/\{renderDownloadLink\(\s*(<FileAudioIcon\b[^>]*\/>,\s*msg\.file_name \|\| 'Скачать аудио'\s*)\)\}/g,"{!voiceMessage && renderDownloadLink($1)}");
  return s;
 }
-const compactFixture='<ChatVoiceMessage src={mediaUrl} scope="personal" chatId={Number(chatId)} messageId={msg.id} />\n<a className="mt-1" href={mediaUrl} download={msg.file_name || "voice-message"} target="_blank">Скачать аудио</a>';
-const compactResult=compactPage(compactFixture);assert(compactResult.includes('filename={msg.file_name || undefined}'));assert(!compactResult.includes('Скачать аудио'));assert.equal(compactPage(compactResult),compactResult);
+const compactFixture='<ChatVoiceMessage src={mediaUrl} scope="personal" chatId={Number(chatId)} messageId={msg.id} filename={msg.file_name || undefined} />\n<a className="mt-1" href={mediaUrl} download={msg.file_name || "voice-message"} target="_blank">Скачать аудио</a>';
+const compactResult=compactPage(compactFixture);assert(!compactResult.includes('filename='));assert(!compactResult.includes('Скачать аудио'));assert.equal(compactPage(compactResult),compactResult);
 for(const [p,scope] of [['src/pages/Chats.tsx','personal'],['src/pages/GroupChats.tsx','group']]){const next=compactPage(patchPage(fs.readFileSync(p,'utf8'),scope));assert(!/download=\{msg\.file_name \|\| "voice-message"\}[^>]*>Скачать аудио/.test(next),scope+' legacy voice download remains');fs.writeFileSync(p,next);}
 const p='backend/platform-guests.cjs';fs.writeFileSync(p,guest(fs.readFileSync(p,'utf8')));

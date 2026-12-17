@@ -1,9 +1,8 @@
 import { useEffect, useRef, useState } from "react";
-import { Download, FileText, Loader2, Pause, Play } from "lucide-react";
+import { FileText, Loader2, Pause, Play } from "lucide-react";
 
 type VoiceMessageBubbleProps = {
   src: string;
-  filename?: string;
   transcript?: string;
   revealed: boolean;
   onToggleTranscript: () => void;
@@ -21,7 +20,7 @@ const formatTime = (seconds: number) => {
 };
 const control = "inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-current transition hover:bg-black/10 dark:hover:bg-white/10 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 disabled:opacity-60";
 
-const VoiceMessageBubble = ({src,filename,transcript,revealed,onToggleTranscript,onMissingTranscript,transcribing=false,transcriptError,peaks,decodedDuration}: VoiceMessageBubbleProps) => {
+const VoiceMessageBubble = ({src,transcript,revealed,onToggleTranscript,onMissingTranscript,transcribing=false,transcriptError,peaks,decodedDuration}: VoiceMessageBubbleProps) => {
   const audioRef = useRef<HTMLAudioElement>(null);
   const [isPlaying,setIsPlaying]=useState(false);
   const [currentTime,setCurrentTime]=useState(0);
@@ -49,7 +48,7 @@ const VoiceMessageBubble = ({src,filename,transcript,revealed,onToggleTranscript
     const audio=audioRef.current;if(!audio)return;
     if(!audio.paused){audio.pause();return;}
     try{if(audio.ended||resetAtEnd.current){audio.currentTime=0;resetAtEnd.current=false;}await audio.play();setIsPlaying(!audio.paused);setPlaybackError("");}
-    catch{setIsPlaying(false);setPlaybackError("Не удалось воспроизвести аудио. Попробуйте ещё раз или скачайте файл.");}
+    catch{setIsPlaying(false);setPlaybackError("Не удалось воспроизвести аудио. Попробуйте ещё раз или скачайте файл через меню сообщения.");}
   };
   const total=duration||decodedDuration||0;
   const seek=(value:number)=>{
@@ -80,7 +79,6 @@ const VoiceMessageBubble = ({src,filename,transcript,revealed,onToggleTranscript
         <button type="button" className={control+(revealed?" bg-black/10 dark:bg-white/10":"")} aria-label={transcriptLabel} title={transcriptLabel} aria-expanded={revealed} disabled={transcribing} onClick={()=>transcript?onToggleTranscript():onMissingTranscript()}>
           {transcribing?<Loader2 className="h-4 w-4 animate-spin"/>:<FileText className="h-4 w-4"/>}
         </button>
-        <a className={control} href={src} download={filename||"voice-message"} target="_blank" rel="noopener noreferrer" aria-label="Скачать аудио" title="Скачать аудио"><Download className="h-4 w-4"/></a>
       </div>
       {transcribing&&<p role="status" className="mt-1 text-xs opacity-80">Распознаём голосовое сообщение…</p>}
       {playbackError&&<p role="alert" className="mt-1 text-xs">{playbackError}</p>}

@@ -20,8 +20,8 @@ function queueWave(key:string,body:unknown,active:()=>boolean):Promise<Wave|null
   }return null;
  });waveTail=job;return job;
 }
-type Props={src:string;filename?:string;scope:Scope;chatId:number;messageId:number};
-export default function ChatVoiceMessage({src,filename,scope,chatId,messageId}:Props){
+type Props={src:string;scope:Scope;chatId:number;messageId:number};
+export default function ChatVoiceMessage({src,scope,chatId,messageId}:Props){
  const [transcript,setTranscript]=useState<string|undefined>(),[revealed,setRevealed]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState("");
  const generation=useRef(0),running=useRef(false),waveHost=useRef<HTMLDivElement>(null);
  const [wave,setWave]=useState<Wave|null>(null);
@@ -36,5 +36,5 @@ export default function ChatVoiceMessage({src,filename,scope,chatId,messageId}:P
   }catch(e){if(id===generation.current)setError((e as Error).message);}
   finally{if(id===generation.current){running.current=false;setBusy(false);}}
  };
- return <div ref={waveHost} className="min-w-0 max-w-full"><VoiceMessageBubble peaks={wave?.peaks} decodedDuration={wave?.duration} src={src} filename={filename} transcript={transcript} revealed={revealed} transcribing={busy} transcriptError={error} onToggleTranscript={()=>setRevealed(v=>!v)} onMissingTranscript={()=>void transcribe()}/></div>;
+ return <div ref={waveHost} className="min-w-0 max-w-full"><VoiceMessageBubble peaks={wave?.peaks} decodedDuration={wave?.duration} src={src} transcript={transcript} revealed={revealed} transcribing={busy} transcriptError={error} onToggleTranscript={()=>setRevealed(v=>!v)} onMissingTranscript={()=>void transcribe()}/></div>;
 }
