@@ -1131,8 +1131,7 @@ const Chats = () => {
                                                     // GITUS_VOICE_MEDIA_FIRST
                                                     if (isVoiceMessage(msg)) return msg.is_deleted ? null : (
                                                         <div className="mt-2 min-w-0">
-                                                            <ChatVoiceMessage src={mediaUrl} scope="personal" chatId={Number(chatId)} messageId={msg.id} />
-                                                            <a className="mt-1 inline-block text-xs underline opacity-75" href={mediaUrl} download={msg.file_name || "voice-message"} target="_blank" rel="noopener noreferrer">Скачать аудио</a>
+                                                            <ChatVoiceMessage src={mediaUrl} scope="personal" chatId={Number(chatId)} messageId={msg.id} filename={msg.file_name || undefined} />
                                                         </div>
                                                     );
                                                     const ext = mediaPath.split('.').pop()?.toLowerCase() || '';
@@ -1205,7 +1204,7 @@ const Chats = () => {
                                                         return (
                                                             <div className={voiceMessage ? "mt-2 min-w-0" : "mt-2 w-[280px] max-w-[70vw] overflow-hidden"}>
                                                                 {voiceMessage && (
-                                                                    <ChatVoiceMessage src={mediaUrl} scope="personal" chatId={Number(chatId)} messageId={msg.id} />
+                                                                    <ChatVoiceMessage src={mediaUrl} scope="personal" chatId={Number(chatId)} messageId={msg.id} filename={msg.file_name || undefined} />
                                                                 )}
                                                                 {!voiceMessage && (
                                                                     <audio controls className="block w-full min-w-0">
