@@ -17,13 +17,15 @@ function dedupeInstalledVoice(s,scope){
  const src=ts.createSourceFile("Chat.tsx",s,ts.ScriptTarget.Latest,true,ts.ScriptKind.TSX);
  const marker=s.indexOf("/* GITUS_VOICE_MEDIA_FIRST */");
  let dedicated=null;const expressions=[];
+ const owner=n=>{for(let p=n.parent;p;p=p.parent)if((ts.isArrowFunction(p)||ts.isFunctionExpression(p)||ts.isFunctionDeclaration(p))&&p.parameters.some(param=>ts.isIdentifier(param.name)&&param.name.text==="msg"))return p;return null;};
  function walk(n){if(ts.isJsxExpression(n)&&n.expression&&!ts.isJsxAttribute(n.parent)){
    const txt=n.expression.getText(src);
    if(n.getStart(src)>marker&&/isVoiceMessage\(msg\)\s*&&\s*!msg\.is_deleted/.test(txt)&&txt.includes("<ChatVoiceMessage")&&(!dedicated||n.getStart(src)<dedicated.getStart(src)))dedicated=n;
-   if(/(?:VoiceMessageBubble|ChatVoiceMessage|render\w*(?:Media|Attachment))/.test(txt)&&/\bmsg\b/.test(txt))expressions.push(n);
+   if(/(?:VoiceMessageBubble|ChatVoiceMessage|\b\w*(?:Media|Attachment)\w*\(\s*msg\b)/i.test(txt)&&/\bmsg\b/.test(txt))expressions.push(n);
   }ts.forEachChild(n,walk);}
  walk(src);if(!dedicated)throw Error(scope+" dedicated voice renderer not found");
- const other=expressions.filter(n=>n.getStart(src)>=dedicated.end&&!/^\s*!isVoiceMessage\(msg\)\s*&&/.test(n.expression.getText(src)));
+ const messageOwner=owner(dedicated);if(!messageOwner)throw Error(scope+" voice renderer outside message callback");
+ const other=expressions.filter(n=>owner(n)===messageOwner&&n.getStart(src)>=dedicated.end&&!/^\s*!isVoiceMessage\(msg\)\s*&&/.test(n.expression.getText(src)));
  const outer=other.filter(n=>!other.some(x=>x!==n&&x.pos<=n.pos&&x.end>=n.end));
  // A parent already guarded by the previous patch protects its nested media expressions.
  const edits=outer.filter(n=>!expressions.some(x=>x!==n&&x.pos<=n.pos&&x.end>=n.end&&/^\s*!isVoiceMessage\(msg\)\s*&&/.test(x.expression.getText(src))));
@@ -171,7 +173,7 @@ for(const attachment of [
  assert(output.indexOf('messages.map(msg =>')<output.indexOf('GITUS_VOICE_MEDIA_FIRST'));
  assert(output.includes('<ChatVoiceMessage src={voiceAssetUrl(msg.media || msg.file_path)} scope="personal"'));
  assert(output.includes(messageGate));
- if(attachment.includes('someUnknownAttachmentRenderer'))assert(output.includes(attachment));
+ if(attachment.includes('someUnknownAttachmentRenderer'))assert(output.includes('!isVoiceMessage(msg) && (someUnknownAttachmentRenderer(msg))'));
  if(attachment.includes('renderMessageMedia'))assert(output.includes('!isVoiceMessage(msg) && (renderMessageMedia(msg))'));
  if(attachment.includes('VoiceMessageBubble'))assert(output.includes('!isVoiceMessage(msg) && (Boolean(msg.media'));
  assert.equal(routeVoiceMedia(output,'personal'),output);

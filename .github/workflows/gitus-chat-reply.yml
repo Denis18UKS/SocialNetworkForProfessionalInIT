@@ -17,6 +17,9 @@ on:
       - "backend/chat-*.cjs"
       - "backend/guest-history.cjs"
       - "backend/platform-guests.cjs"
+      - "backend/livekit-push.cjs"
+      - "deploy/test-gitus-guest-push.cjs"
+      - "deploy/apply-gitus-guest-ios-hotfix.mjs"
       - "deploy/*gitus-guest-history*"
       - "admin-desktop/**"
       - "backend/server.js"
@@ -193,6 +196,8 @@ jobs:
         run: npm ci --prefix backend --ignore-scripts
         env:
           PUPPETEER_SKIP_DOWNLOAD: "true"
+      - name: Test active, revoked and expired guest push subscriptions
+        run: node deploy/test-gitus-guest-push.cjs
       - name: Test real MySQL restoration and chat actions
         run: node deploy/test-gitus-chat-db.cjs
         env:

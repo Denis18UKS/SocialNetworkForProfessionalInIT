@@ -106,7 +106,12 @@ if(!w.includes(marker)){
       for(const key of await state.keys()){const value=await state.match(key);if(!value||Number(await value.text())<=now)await state.delete(key);}
       const windows=await self.clients.matchAll({type:'window',includeUncontrolled:true});
       if(windows.some(c=>c.visibilityState==='visible'&&c.focused))return; // Inbox renders the foreground call.
-      await self.registration.showNotification(data.title||'Входящий звонок SocialBird',{body:data.body||'',tag,icon:'/favicon.ico',badge:'/favicon.ico',requireInteraction:true,renotify:false,data:{type:'sb-livekit',callId:id,expiresAt:data.expiresAt,declineTicket:data.declineTicket},actions:[{action:'answer',title:'Ответить'},{action:'decline',title:'Отклонить'}]});
+      const options={body:data.body||'',tag,icon:'/favicon.ico',badge:'/favicon.ico',requireInteraction:true,renotify:false,data:{type:'sb-livekit',callId:id,expiresAt:data.expiresAt,declineTicket:data.declineTicket}};
+      const actions=[{action:'answer',title:'Ответить'},{action:'decline',title:'Отклонить'}];
+      if(typeof Notification!=='undefined'&&Number(Notification.maxActions)>0){
+        try{await self.registration.showNotification(data.title||'Входящий звонок SocialBird',{...options,actions:actions.slice(0,Notification.maxActions)});}
+        catch{await self.registration.showNotification(data.title||'Входящий звонок SocialBird',options);}
+      }else await self.registration.showNotification(data.title||'Входящий звонок SocialBird',options);
     })());return;
   }
 `+w.slice(idx);
