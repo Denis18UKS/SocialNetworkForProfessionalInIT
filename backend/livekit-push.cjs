@@ -13,7 +13,14 @@ function register({app,db,verifyToken,nativeDispatch,webPush:injected,config:inj
  const hash=s=>crypto.createHash('sha256').update(s).digest('hex');
  const wrap=fn=>async(req,res)=>{try{await ready;res.set('Cache-Control','no-store');await fn(req,res);}catch(e){if(!res.headersSent)res.status(e.status||503).json({message:e.status?e.message:'Сервис уведомлений временно недоступен.'});if(!e.status)console.warn('LiveKit push:',e.message);}};
  const fail=(status,message)=>{throw Object.assign(Error(message),{status});};
- const user=async req=>{const uid=Number(req.user?.id);if(!Number.isSafeInteger(uid)||uid<1||req.user?.scope==='admin-desktop'||req.user?.scope==='platform-guest'||req.platformGuest)fail(403,'Требуется обычный аккаунт.');const [[u]]=await db.query('SELECT id,isBlocked FROM users WHERE id=?',[uid]);if(!u||u.isBlocked==='заблокирован')fail(403,'Доступ отозван.');return uid;};
+ // GITUS_GUEST_CALL_PUSH_V2: revalidate guest lifetime at delivery and ticket use, not only subscription.
+ const accountAllowed=async uid=>{
+  const [[u]]=await db.query('SELECT id,isBlocked FROM users WHERE id=?',[uid]);
+  if(!u||u.isBlocked==='заблокирован')return false;
+  const [rows]=await db.query("SELECT g.revoked,g.converted,g.expires,i.revoked AS invite_revoked,i.expires AS invite_expires,u.role FROM sb_guest_accounts g LEFT JOIN sb_guest_invites i ON i.id=g.invite_id JOIN users u ON u.id=g.user_id WHERE g.user_id=?",[uid]);
+  const g=rows[0];return !g||Number(g.converted)===1||(!Number(g.revoked)&&g.invite_revoked!==null&&!Number(g.invite_revoked)&&g.role==='user'&&Math.min(Number(g.expires),Number(g.invite_expires))>Math.floor(Date.now()/1000));
+ };
+ const user=async req=>{const uid=Number(req.user?.id);if(!Number.isSafeInteger(uid)||uid<1||req.user?.scope==='admin-desktop')fail(403,'Требуется действующая сессия.');if((req.user?.scope==='platform-guest'||req.platformGuest)&&Number(req.platformGuest?.user_id)!==uid)fail(403,'Гостевая сессия не проверена.');if(!await accountAllowed(uid))fail(403,'Доступ отозван.');return uid;};
  // Restrict outgoing destinations to known HTTPS browser push services, never arbitrary client URLs.
  function validate(s){
   if(!s||typeof s.endpoint!=='string'||s.endpoint.length>2048||!s.keys)fail(400,'Некорректная подписка.');
@@ -36,7 +43,7 @@ function register({app,db,verifyToken,nativeDispatch,webPush:injected,config:inj
   const ticket=String(req.body?.ticket||'');if(ticket.length>2048)fail(400,'Некорректный запрос.');
   let p;try{p=jwt.verify(ticket,secret,{algorithms:['HS256'],audience:'sb-livekit-push-decline'});}catch{fail(403,'Приглашение истекло.');}
   if(!validId(p.callId)||!Number.isSafeInteger(p.uid)||p.uid<1)fail(403,'Некорректное приглашение.');
-  const [[u]]=await db.query('SELECT id,isBlocked FROM users WHERE id=?',[p.uid]);if(!u||u.isBlocked==='заблокирован')fail(403,'Доступ отозван.');
+  if(!await accountAllowed(p.uid))fail(403,'Доступ отозван.');
   res.json({ok:await decline(p.callId,p.uid)});
  }));
  app.post('/livekit/push/native-decline',verifyToken,wrap(async(req,res)=>{
@@ -51,7 +58,9 @@ function register({app,db,verifyToken,nativeDispatch,webPush:injected,config:inj
    await ready;
    const expiresAt=c.created+60000,invite=type==='CALL_INVITE';
    if(invite&&Date.now()>=expiresAt)return;
-   const ids=[...new Set(targets.map(Number))].filter(id=>id>0&&id!==c.host);
+   const candidates=[...new Set(targets.map(Number))].filter(id=>Number.isSafeInteger(id)&&id>0&&id!==c.host);
+   const checks=await Promise.all(candidates.map(accountAllowed));
+   const ids=candidates.filter((_,i)=>checks[i]);
    if(!ids.length)return;
    const callerName=String(c.participants.find(p=>p.id===c.host)?.username||'SocialBird').slice(0,80);
    const native={type,data:{livekit:true,callId:c.id,expiresAt,senderId:c.host,targetIds:ids,mode:c.mode,chatId:c.chatId,callKind:c.kind,callerName,title:c.title}};

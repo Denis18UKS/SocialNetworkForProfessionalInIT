@@ -3,6 +3,7 @@ const assert=require('node:assert/strict'),crypto=require('node:crypto');
 const {register}=require('../backend/livekit-push.cjs'),{registerLiveKitCalls}=require('../backend/livekit-calls.cjs');
 const routes=new Map(),rooms=new Map(),webEvents=[],nativeEvents=[],subs=new Map(),users=[1,2,3,4,8].map(id=>({id,username:'user'+id,isBlocked:id===8?'заблокирован':null}));
 const app={};for(const m of ['get','post','delete'])app[m]=(path,...handlers)=>routes.set(m+' '+path,handlers);
+let guestRevoked=false;
 const db={query:async(sql,args=[])=>{
  if(sql.startsWith('CREATE TABLE'))return [[]];
  if(sql.startsWith('INSERT INTO livekit_web_push')){const [uid,h,s]=args;subs.set(h,{id:subs.size+1,user_id:uid,subscription:s});return [{affectedRows:1}];}
@@ -12,7 +13,7 @@ const db={query:async(sql,args=[])=>{
  if(sql.includes('FROM users WHERE id'))return [users.filter(u=>u.id===args[0])];
  if(sql.includes('FROM friends'))return [[{}]];
  if(sql.includes('FROM chats'))return [[{id:12}]];
- if(sql.includes('sb_guest_accounts'))return [[]];
+ if(sql.includes('sb_guest_accounts'))return [args[0]===4?[{revoked:guestRevoked?1:0,converted:0,expires:Math.floor(Date.now()/1000)+3600,invite_revoked:0,invite_expires:Math.floor(Date.now()/1000)+3600,role:'user'}]:[]];
  throw Error('Unexpected SQL '+sql);
 }};
 class RoomServiceClient{
@@ -28,7 +29,7 @@ const push=register({app,db,verifyToken:auth,nativeDispatch:async n=>nativeEvent
 const live=registerLiveKitCalls({app,db,verifyToken:auth,hasUserBlockBetween:async()=>false,config:{key:'test',secret:'test',internalUrl:'http://localhost',publicUrl:'wss://example.test'},sdk:{RoomServiceClient,AccessToken},push});
 const req=(method,path,user,body={},id)=>new Promise((resolve,reject)=>{
  let status=200;
- const request={user:typeof user==='number'?{id:user}:user,body,params:{id}};
+ const request={user:typeof user==='number'?{id:user}:user,platformGuest:user?.validatedGuest?{user_id:user.id}:undefined,body,params:{id}};
  const res={headersSent:false,set(){return this;},setHeader(){},status(s){status=s;return this;},json(data){this.headersSent=true;resolve({status,data});}};
  const handlers=routes.get(method+' '+path);if(!handlers)return reject(Error('Missing route '+path));let i=0;
  function next(e){if(e)return reject(e);try{const p=handlers[i++](request,res,next);if(p?.catch)p.catch(reject);}catch(e){reject(e);}}
@@ -46,7 +47,17 @@ const sub={endpoint:'https://fcm.googleapis.com/fcm/send/test-only',keys:{p256dh
 (async()=>{try{
  await test('anonymous subscription denied',async()=>assert.equal((await req('post','/livekit/push/subscribe',null,{subscription:sub})).status,401));
  await test('untrusted push endpoint denied',async()=>assert.equal((await req('post','/livekit/push/subscribe',2,{subscription:{...sub,endpoint:'https://127.0.0.1/test'}})).status,400));
- await test('blocked and guest subscriptions denied',async()=>{assert.equal((await req('post','/livekit/push/subscribe',8,{subscription:sub})).status,403);assert.equal((await req('post','/livekit/push/subscribe',{id:2,scope:'platform-guest'},{subscription:sub})).status,403);});
+ await test('blocked and unvalidated guest subscriptions denied',async()=>{assert.equal((await req('post','/livekit/push/subscribe',8,{subscription:sub})).status,403);assert.equal((await req('post','/livekit/push/subscribe',{id:4,scope:'platform-guest'},{subscription:sub})).status,403);});
+ await test('validated guest can subscribe and revoked guest cannot',async()=>{
+  const guest={id:4,scope:'platform-guest',validatedGuest:true};
+  const gs={...sub,endpoint:'https://web.push.apple.com/test-guest'};
+  assert.equal((await req('post','/livekit/push/subscribe',guest,{subscription:gs})).status,200);
+  const c={id:crypto.randomUUID(),created:Date.now(),host:1,participants:[users[0]],kind:'voice',mode:'private',chatId:12};
+  await push.dispatch('CALL_INVITE',c,[4]);assert.ok(webEvents.some(e=>e.payload.callId===c.id));
+  guestRevoked=true;const denied={...c,id:crypto.randomUUID()};await push.dispatch('CALL_INVITE',denied,[4]);
+  assert.ok(!webEvents.some(e=>e.payload.callId===denied.id));assert.equal((await req('post','/livekit/push/subscribe',guest,{subscription:gs})).status,403);
+  guestRevoked=false;await req('delete','/livekit/push/subscribe',guest,{endpoint:gs.endpoint});webEvents.length=0;nativeEvents.length=0;
+ });
  await test('valid web push subscription',async()=>assert.equal((await req('post','/livekit/push/subscribe',2,{subscription:sub})).status,200));
  let id,ticket;
  await test('caller creates LiveKit invite and both transports are targeted',async()=>{

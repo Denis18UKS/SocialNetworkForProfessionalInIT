@@ -12,8 +12,28 @@ function normalizeVoiceTextGate(s){
  if(!match||!/\bmsg\.message\b/.test(match[1]))throw Error('Unrecognized message gate near language renderer: '+prefix.slice(-250));
  return s.slice(0,match.index)+'{Boolean(!msg.sticker_id || msg.is_deleted) && Boolean(msg.message) && Boolean(!isVoiceMessage(msg)) && (\n                                                    '+s.slice(divPos);
 }
+function dedupeInstalledVoice(s,scope){
+ if(!s.includes("/* GITUS_VOICE_MEDIA_FIRST */"))return s;
+ const src=ts.createSourceFile("Chat.tsx",s,ts.ScriptTarget.Latest,true,ts.ScriptKind.TSX);
+ const marker=s.indexOf("/* GITUS_VOICE_MEDIA_FIRST */");
+ let dedicated=null;const expressions=[];
+ function walk(n){if(ts.isJsxExpression(n)&&n.expression&&!ts.isJsxAttribute(n.parent)){
+   const txt=n.expression.getText(src);
+   if(n.getStart(src)>marker&&/isVoiceMessage\(msg\)\s*&&\s*!msg\.is_deleted/.test(txt)&&txt.includes("<ChatVoiceMessage")&&(!dedicated||n.getStart(src)<dedicated.getStart(src)))dedicated=n;
+   if(/(?:VoiceMessageBubble|ChatVoiceMessage|render\w*(?:Media|Attachment))/.test(txt)&&/\bmsg\b/.test(txt))expressions.push(n);
+  }ts.forEachChild(n,walk);}
+ walk(src);if(!dedicated)throw Error(scope+" dedicated voice renderer not found");
+ const other=expressions.filter(n=>n.getStart(src)>=dedicated.end&&!/^\s*!isVoiceMessage\(msg\)\s*&&/.test(n.expression.getText(src)));
+ const outer=other.filter(n=>!other.some(x=>x!==n&&x.pos<=n.pos&&x.end>=n.end));
+ // A parent already guarded by the previous patch protects its nested media expressions.
+ const edits=outer.filter(n=>!expressions.some(x=>x!==n&&x.pos<=n.pos&&x.end>=n.end&&/^\s*!isVoiceMessage\(msg\)\s*&&/.test(x.expression.getText(src))));
+ for(const n of edits.sort((a,b)=>b.getStart(src)-a.getStart(src))){const e=n.expression;s=s.slice(0,e.getStart(src))+"!isVoiceMessage(msg) && ("+e.getText(src)+")"+s.slice(e.end);}
+ if(ts.createSourceFile("Chat.tsx",s,ts.ScriptTarget.Latest,true,ts.ScriptKind.TSX).parseDiagnostics.length>src.parseDiagnostics.length)throw Error(scope+" deduplication JSX failed");
+ return s;
+}
 function routeVoiceMedia(s,scope){
- if(s.includes("// GITUS_VOICE_MEDIA_FIRST")||s.includes("/* GITUS_VOICE_MEDIA_FIRST */"))return s;
+ if(s.includes("// GITUS_VOICE_MEDIA_FIRST"))return s;
+ if(s.includes("/* GITUS_VOICE_MEDIA_FIRST */"))return dedupeInstalledVoice(s,scope);
  // The message-text gate is already normalized by the language patch. It is
  // independent of how any previous deployment implemented attachments.
  const gate='{Boolean(!msg.sticker_id || msg.is_deleted) && Boolean(msg.message) && Boolean(!isVoiceMessage(msg)) && (';
@@ -55,7 +75,7 @@ function routeVoiceMedia(s,scope){
  </div>
  ) : null}
  `;
- const out='import {assetUrl as voiceAssetUrl} from "@/lib/settings";\n'+s.slice(0,at)+block+s.slice(at);
+ const out=dedupeInstalledVoice('import {assetUrl as voiceAssetUrl} from "@/lib/settings";\n'+s.slice(0,at)+block+s.slice(at),scope);
  const parsed=ts.createSourceFile("Chat.tsx",out,ts.ScriptTarget.Latest,true,ts.ScriptKind.TSX);
  if(parsed.parseDiagnostics.length>source.parseDiagnostics.length)throw Error(scope+" voice media JSX syntax check failed");
  return out;
@@ -81,7 +101,7 @@ function patchPage(s,scope){
             stream=await navigator.mediaDevices.getUserMedia({audio:true});
             if(generation!==recordingGeneration.current){stream.getTracks().forEach(t=>t.stop());return;}
             recordingStream.current=stream;
-            const preferred=["audio/webm;codecs=opus","audio/ogg;codecs=opus","audio/mp4"].find(m=>MediaRecorder.isTypeSupported(m));
+            const preferred=["audio/mp4;codecs=mp4a.40.2","audio/mp4","audio/webm;codecs=opus","audio/ogg;codecs=opus"].find(m=>typeof MediaRecorder.isTypeSupported==="function"&&MediaRecorder.isTypeSupported(m));
             const recorder=preferred?new MediaRecorder(stream,{mimeType:preferred}):new MediaRecorder(stream);
             mediaRecorder.current=recorder;const chunks:Blob[]=[];
             recorder.ondataavailable=e=>{if(e.data.size)chunks.push(e.data);};

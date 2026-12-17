@@ -94,6 +94,10 @@ function createPlatformGuests({app,db,bcrypt,transporter,axios,wss}){
    if((method==='GET'||method==='POST')&&path==='/chat-actions/hidden-dialogs'){await rate(uid,'dialog-visibility',60,30);return next();}
    // GITUS_CHAT_LANGUAGE_GUEST
    if(method==='POST'&&['/chat-actions/translate-message','/chat-actions/transcribe-voice'].includes(path)){await rate(uid,'chat-language',60,90);return next();}
+   // GITUS_GUEST_CALL_PUSH_V2: only active, rate-limited invitation sessions reach these handlers.
+   if(method==='GET'&&['/livekit/push/public-key','/native-push/status'].includes(path))return next();
+   if((method==='POST'||method==='DELETE')&&['/livekit/push/subscribe','/native-push/register'].includes(path)){await rate(uid,'call-push-subscription',60,12);return next();}
+   if(method==='POST'&&path==='/livekit/push/native-decline'){await rate(uid,'call-push-action',60,30);return next();}
    if(method==='GET'||method==='HEAD'){
     if(path!=='/friend-requests/outgoing'&&!READ.test(path))fail(403,'Этот раздел недоступен гостям.');
     await checkRoom(req,uid,path);

@@ -7,11 +7,15 @@ const raw=(s:string)=>Uint8Array.from(atob(s.replace(/-/g,"+").replace(/_/g,"/")
 export default function LiveKitPushRegistration(){
  const {isAuthenticated}=useAuth();
  const previous=useRef<string|null>(null);
- const [prompt,setPrompt]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState("");
+ const [prompt,setPrompt]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState(""),[installDismissed,setInstallDismissed]=useState(false);
+ const appleMobile=typeof navigator!=="undefined"&&(/iPad|iPhone|iPod/.test(navigator.userAgent)||(navigator.platform==="MacIntel"&&navigator.maxTouchPoints>1));
+ const standalone=typeof window!=="undefined"&&(window.matchMedia("(display-mode: standalone)").matches||Boolean((navigator as Navigator & {standalone?:boolean}).standalone));
  const eligible=typeof window!=="undefined"&&!isNativeAndroidApp()&&"Notification" in window&&"serviceWorker" in navigator&&"PushManager" in window;
  const network=async(path:string,options:RequestInit,stage:string)=>{
-  try{return await fetch(apiUrl(path),{...options,signal:AbortSignal.timeout(15000)});}
+  const controller=new AbortController();const timer=window.setTimeout(()=>controller.abort(),15000);
+  try{return await fetch(apiUrl(path),{...options,signal:controller.signal});}
   catch{throw Error(stage+": нет связи с API. Проверьте подключение и повторите.");}
+  finally{window.clearTimeout(timer);}
  };
  const subscribe=async(token:string)=>{
   const response=await network("/livekit/push/public-key",{cache:"no-store"},"Получение ключа уведомлений");
@@ -37,10 +41,10 @@ export default function LiveKitPushRegistration(){
    if(old)void (async()=>{try{const reg=await navigator.serviceWorker.getRegistration("/");const sub=await reg?.pushManager.getSubscription();if(sub){await fetch(apiUrl("/livekit/push/subscribe"),{method:"DELETE",headers:{Authorization:"Bearer "+old,"Content-Type":"application/json"},body:JSON.stringify({endpoint:sub.endpoint}),keepalive:true}).catch(()=>{});await sub.unsubscribe();}}catch{}})();
    return;
   }
-  if(localStorage.getItem("role")==="guest")return;
-  if(Notification.permission==="granted"){void subscribe(token).catch(e=>{setError(e.message);setPrompt(true);});}
+  if(Notification.permission==="granted"){if(appleMobile){void navigator.serviceWorker.getRegistration("/").then(async reg=>{if(await reg?.pushManager.getSubscription())await subscribe(token);else setPrompt(true);}).catch(e=>{setError(String(e?.message||e));setPrompt(true);});}else void subscribe(token).catch(e=>{setError(e.message);setPrompt(true);});}
   else if(Notification.permission==="default")setPrompt(true);
- },[eligible,isAuthenticated]);
+ },[eligible,isAuthenticated,appleMobile]);
+ if(isAuthenticated&&appleMobile&&!standalone&&!installDismissed)return <div className="fixed bottom-4 left-1/2 z-[80] w-[min(420px,calc(100vw-24px))] -translate-x-1/2 rounded-xl border bg-background p-4 shadow-xl"><div className="font-semibold">SocialBird на iPhone и iPad</div><p className="mt-1 text-xs text-muted-foreground">Для фоновых звонков на iOS/iPadOS 16.4 и новее откройте сайт в Safari, нажмите «Поделиться» → «На экран Домой», запустите приложение с экрана Домой и разрешите уведомления. В открытом сайте можно принимать звонки без установки.</p><Button size="sm" variant="ghost" onClick={()=>setInstallDismissed(true)}>Понятно</Button></div>;
  if(!eligible||!prompt||!isAuthenticated)return null;
  return <div className="fixed bottom-4 left-1/2 z-[80] w-[min(420px,calc(100vw-24px))] -translate-x-1/2 rounded-xl border bg-background p-4 shadow-xl">
   <div className="font-semibold">Входящие звонки вне сайта</div><p className="mt-1 text-xs text-muted-foreground">Разрешите системные уведомления браузера, чтобы не пропускать звонки при закрытой вкладке.</p>

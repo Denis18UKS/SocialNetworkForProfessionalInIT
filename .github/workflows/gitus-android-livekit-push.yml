@@ -6,6 +6,7 @@ on:
     branches: [GITUS]
     paths:
       - "android-app/**"
+      - "deploy/apply-gitus-guest-ios-hotfix.mjs"
       - ".github/workflows/gitus-android-livekit-push.yml"
 
 permissions:

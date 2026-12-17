@@ -328,7 +328,7 @@ const registerNativeFcmPush = ({ app, db, verifyToken }) => {
         if (targetIds.length === 0) return;
 
         const [tokens] = await db.query(
-            'SELECT id, user_id, device_token FROM native_push_tokens WHERE user_id IN (?)',
+            "SELECT n.id,n.user_id,n.device_token FROM native_push_tokens n JOIN users u ON u.id=n.user_id LEFT JOIN sb_guest_accounts g ON g.user_id=n.user_id LEFT JOIN sb_guest_invites i ON i.id=g.invite_id WHERE n.user_id IN (?) AND (u.isBlocked IS NULL OR u.isBlocked<>'заблокирован') AND (g.user_id IS NULL OR g.converted=1 OR (g.revoked=0 AND i.revoked=0 AND g.expires>UNIX_TIMESTAMP() AND i.expires>UNIX_TIMESTAMP() AND u.role='user'))",
             [targetIds]
         );
         if (tokens.length === 0) return;

@@ -24,32 +24,37 @@ const VoiceMessageBubble = ({ src, transcript, revealed, onToggleTranscript, onM
   const [isPlaying, setIsPlaying] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
+  const [playbackError,setPlaybackError]=useState("");
 
   useEffect(() => {
     const audio = audioRef.current;
     if (!audio) return;
 
     const handleTime = () => setCurrentTime(audio.currentTime);
-    const handleMeta = () => setDuration(audio.duration || 0);
+    setCurrentTime(0);setDuration(0);setIsPlaying(false);setPlaybackError("");
+    const handleMeta = () => setDuration(Number.isFinite(audio.duration)?audio.duration:0);
     const handleEnded = () => setIsPlaying(false);
+    const handlePlay=()=>{setIsPlaying(true);setPlaybackError("");};
+    const handleError=()=>{setIsPlaying(false);setPlaybackError("Не удалось воспроизвести аудио в этом браузере.");};
 
     audio.addEventListener("timeupdate", handleTime);
     audio.addEventListener("loadedmetadata", handleMeta);
     audio.addEventListener("ended", handleEnded);
+    audio.addEventListener("durationchange",handleMeta);audio.addEventListener("play",handlePlay);audio.addEventListener("pause",handleEnded);audio.addEventListener("error",handleError);
     return () => {
       audio.removeEventListener("timeupdate", handleTime);
       audio.removeEventListener("loadedmetadata", handleMeta);
       audio.removeEventListener("ended", handleEnded);
+      audio.removeEventListener("durationchange",handleMeta);audio.removeEventListener("play",handlePlay);audio.removeEventListener("pause",handleEnded);audio.removeEventListener("error",handleError);
     };
-  }, []);
+  }, [src]);
 
   const togglePlay = async () => {
     const audio = audioRef.current;
     if (!audio) return;
 
     if (audio.paused) {
-      await audio.play().catch(() => undefined);
-      setIsPlaying(true);
+      try{await audio.play();setIsPlaying(!audio.paused);setPlaybackError("");}catch{setIsPlaying(false);setPlaybackError("Не удалось воспроизвести аудио. Попробуйте ещё раз или скачайте файл.");}
     } else {
       audio.pause();
       setIsPlaying(false);
@@ -99,6 +104,7 @@ const VoiceMessageBubble = ({ src, transcript, revealed, onToggleTranscript, onM
         {revealed ? "Скрыть расшифровку" : "Расшифровать как текст"}
       </Button>
 
+      {playbackError&&<p role="alert" className="mt-1 text-xs">{playbackError}</p>}
       {revealed && transcript && (
         <div className="mt-2 rounded-lg bg-black/10 p-2 text-sm leading-relaxed text-white">
           {transcript}
